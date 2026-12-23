@@ -91,6 +91,16 @@ export function monthOf(n) {
   return partsFromDay(n).month;
 }
 
+/** Return the same calendar day number in a month offset from n (clamped to month end). */
+export function addMonths(n, offset) {
+  const p = partsFromDay(n);
+  const absolute = p.year * 12 + (p.month - 1) + offset;
+  const year = Math.floor(absolute / 12);
+  const month = (absolute % 12 + 12) % 12 + 1;
+  const lastDay = partsFromDay(dayFromParts(year, month + 1, 0)).day;
+  return dayFromParts(year, month, Math.min(p.day, lastDay));
+}
+
 export function isSameMonth(a, b) {
   const pa = partsFromDay(a);
   const pb = partsFromDay(b);

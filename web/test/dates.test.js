@@ -35,6 +35,13 @@ describe('day numbers', () => {
   it('adds days across month and year boundaries', () => {
     expect(d.addDays(iso(2026, 12, 31), 1)).toBe(iso(2027, 1, 1));
     expect(d.addDays(iso(2024, 2, 28), 1)).toBe(iso(2024, 2, 29));
+  });
+
+  it('adds months across year boundaries and clamps month end', () => {
+    expect(d.addMonths(iso(2026, 12, 31), 1)).toBe(iso(2027, 1, 31));
+    expect(d.addMonths(iso(2027, 1, 31), 1)).toBe(iso(2027, 2, 28));
+    expect(d.addMonths(iso(2024, 1, 31), 1)).toBe(iso(2024, 2, 29));
+    expect(d.addMonths(iso(2026, 12, 31), -1)).toBe(iso(2026, 11, 30));
     expect(d.addDays(iso(2026, 3, 1), -1)).toBe(iso(2026, 2, 28));
   });
 });

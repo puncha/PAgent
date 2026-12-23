@@ -65,6 +65,8 @@ const state = {
   bgFailed: false,
   adding: false,
   suppressClickUntil: 0,
+  periodMonth: 0,
+  periodNavigationMonth: 0,
 };
 
 const els = {};
@@ -126,8 +128,12 @@ function buildShell() {
           <span class="today-dot" aria-hidden="true"></span>今天
         </button>
         <div class="period">
-          <h1 class="period-title" id="period-title">周计划</h1>
-          <span class="period-sub" id="period-sub"></span>
+          <button type="button" class="month-nav" id="month-prev" title="上个月" aria-label="查看上个月">‹</button>
+          <div class="period-text">
+            <h1 class="period-title" id="period-title">周计划</h1>
+            <span class="period-sub" id="period-sub"></span>
+          </div>
+          <button type="button" class="month-nav" id="month-next" title="下个月" aria-label="查看下个月">›</button>
         </div>
       </div>
       <div class="toolbar">
@@ -161,8 +167,10 @@ function buildShell() {
       </aside>
       <section class="board-pane" aria-label="周计划">
         <div class="board-scroll" id="board-scroll">
+          <div class="edge-load-sentinel edge-load-top" id="edge-load-top" aria-hidden="true"></div>
           <div class="weekday-head" id="weekday-head"></div>
           <div class="weeks" id="weeks"></div>
+          <div class="edge-load-sentinel edge-load-bottom" id="edge-load-bottom" aria-hidden="true"></div>
         </div>
       </section>
     </main>
@@ -172,6 +180,8 @@ function buildShell() {
   els.btnToday = document.getElementById('btn-today');
   els.periodTitle = document.getElementById('period-title');
   els.periodSub = document.getElementById('period-sub');
+  els.monthPrev = document.getElementById('month-prev');
+  els.monthNext = document.getElementById('month-next');
   els.labelFilter = document.getElementById('label-filter');
   els.btnLabels = document.getElementById('btn-labels');
   els.densityToggle = document.getElementById('density-toggle');
@@ -185,6 +195,8 @@ function buildShell() {
   els.head = document.getElementById('weekday-head');
   els.weeks = document.getElementById('weeks');
   els.scroll = document.getElementById('board-scroll');
+  els.edgeTop = document.getElementById('edge-load-top');
+  els.edgeBottom = document.getElementById('board-scroll').querySelector('.edge-load-bottom');
 }
 
 // ---------------------------------------------------------------------------
@@ -484,6 +496,11 @@ function renderBoardPreservingScroll() {
 function updatePeriodFromScroll() {
   const rows = els.weeks.children;
   if (rows.length === 0) return;
+  if (lastScrollDir !== 0) state.periodNavigationMonth = 0;
+  if (state.periodNavigationMonth) {
+    setPeriodForMonth(state.periodNavigationMonth);
+    return;
+  }
   const headH = els.head.offsetHeight || 0;
   const viewH = Math.max(0, els.scroll.clientHeight - headH);
   const probe = els.scroll.scrollTop + headH + viewH * 0.35;
@@ -499,6 +516,7 @@ function updatePeriodFromScroll() {
   const cols = state.weekends ? 7 : 5;
   const focus = start + (cols === 7 ? 3 : 2);
   const parts = dates.partsFromDay(focus);
+  state.periodMonth = dates.dayFromParts(parts.year, parts.month, 1);
   els.periodTitle.textContent = dates.formatMonthTitle(parts.year, parts.month);
   const { week } = dates.isoWeek(start);
   els.periodSub.textContent = `第 ${week} 周 · ${dates.formatWeekRange(start)}`;
@@ -515,6 +533,45 @@ function scrollToWeek(start) {
 
 function scrollToToday() {
   scrollToWeek(dates.weekStart(state.today));
+}
+
+function setPeriodForMonth(monthStart) {
+  const parts = dates.partsFromDay(monthStart);
+  const firstDay = dates.dayFromParts(parts.year, parts.month, 1);
+  const start = dates.weekStart(firstDay);
+  state.periodMonth = firstDay;
+  els.periodTitle.textContent = dates.formatMonthTitle(parts.year, parts.month);
+  const { week } = dates.isoWeek(start);
+  els.periodSub.textContent = `第 ${week} 周 · ${dates.formatWeekRange(start)}`;
+}
+
+async function goMonth(offset) {
+  const base = state.periodNavigationMonth || state.periodMonth || dates.dayFromParts(
+    dates.partsFromDay(state.today).year,
+    dates.partsFromDay(state.today).month,
+    1,
+  );
+  return enqueueBoardTask(async () => {
+    const target = dates.addMonths(base, offset);
+    const targetParts = dates.partsFromDay(target);
+    const monthStart = dates.dayFromParts(targetParts.year, targetParts.month, 1);
+    const targetWeek = dates.weekStart(monthStart);
+    state.periodNavigationMonth = monthStart;
+    state.periodMonth = monthStart;
+    setPeriodForMonth(monthStart);
+
+    const first = state.weeks[0];
+    const last = state.weeks[state.weeks.length - 1];
+    if (targetWeek < first || targetWeek > last) {
+      state.weeks = [];
+      for (let i = -INITIAL_WEEKS_BEFORE; i <= INITIAL_WEEKS_AFTER; i += 1) {
+        state.weeks.push(targetWeek + i * 7);
+      }
+      state.mutationGen += 1;
+      await performRefresh({ silent: true });
+    }
+    scrollToWeek(targetWeek);
+  });
 }
 
 function scrollCellIntoView(cell) {
@@ -568,6 +625,10 @@ async function revealDate(iso) {
       scrollToWeek(start);
     } else if (!els.weeks.children.length) {
       await performRefresh({ silent: true });
+      scrollToWeek(start);
+    }
+    else {
+      scrollToWeek(start);
     }
     const cell = els.weeks.querySelector(`.day-cell[data-date="${iso}"]`);
     if (cell) scrollCellIntoView(cell);
@@ -610,8 +671,8 @@ function maybeLoadMore(direction = 0) {
   if (!state.loadedOnce) return;
   if (state.extending || state.fetching || state.pendingOps > 0 || state.drag || state.modalOpen) return;
   const { scrollTop, clientHeight, scrollHeight } = els.scroll;
-  const nearTop = direction < 0 && scrollTop < EDGE_PX;
-  const nearBottom = direction > 0 && scrollHeight - scrollTop - clientHeight < EDGE_PX;
+  const nearTop = scrollTop < EDGE_PX && (direction <= 0 || direction === -1);
+  const nearBottom = scrollHeight - scrollTop - clientHeight < EDGE_PX && (direction >= 0 || direction === 1);
   if (nearTop) {
     extendWeeks('top');
   } else if (nearBottom) {
@@ -1313,9 +1374,31 @@ function onGlobalKeydown(event) {
   }
 }
 
+function setupEdgeLoadObserver() {
+  if (!('IntersectionObserver' in window)) return;
+  const observer = new IntersectionObserver((entries) => {
+    if (!state.loadedOnce) return;
+    const bottom = entries.find((entry) => entry.target === els.edgeBottom);
+    const top = entries.find((entry) => entry.target === els.edgeTop);
+    if (bottom && bottom.isIntersecting) {
+      extendWeeks('bottom');
+    } else if (top && top.isIntersecting) {
+      extendWeeks('top');
+    }
+  }, { root: els.scroll, rootMargin: '380px 0px' });
+  observer.observe(els.edgeTop);
+  observer.observe(els.edgeBottom);
+}
+
 function bindEvents() {
   els.btnToday.addEventListener('click', () => {
     goToday();
+  });
+  els.monthPrev.addEventListener('click', () => {
+    goMonth(-1);
+  });
+  els.monthNext.addEventListener('click', () => {
+    goMonth(1);
   });
   els.densityToggle.addEventListener('click', (event) => {
     const button = event.target instanceof Element ? event.target.closest('[data-density]') : null;
@@ -1372,6 +1455,7 @@ function bindEvents() {
   window.addEventListener('resize', () => {
     updatePeriodFromScroll();
   });
+  setupEdgeLoadObserver();
 }
 
 let lastTickAt = 0;

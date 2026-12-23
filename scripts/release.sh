@@ -4,29 +4,26 @@
 #   Windows x64 → dist/pagent-v<ver>-windows-x64.zip（cargo xwin 交叉编译）
 #
 # 用法：
-#   scripts/release.sh [--only mac|windows] [--publish]
+#   scripts/release.sh [--only mac|windows]
 #
 #   --only mac        只构建 macOS arm64 包
 #   --only windows    只用 cargo xwin 交叉编译 Windows x64 包
-#   --publish         构建后调用 gh 发布（release 已存在则 upload --clobber）
 #
 # 依赖：Rust（rustup）、Node.js / npm、cargo-xwin（cargo install cargo-xwin）、
-#       打包用 zip（或 python3）、发布用 gh（GitHub CLI）。
+#       打包用 zip（或 python3）。
 # 交叉编译出来的 pagent.exe 无法在 Mac 上运行，发布前请在 Windows 上冒烟测试。
 set -euo pipefail
 
 usage() {
   cat <<'EOF'
-用法：scripts/release.sh [--only mac|windows] [--publish]
+用法：scripts/release.sh [--only mac|windows]
 
   --only mac|windows  只构建指定平台的产物（默认两个平台都构建）
-  --publish           构建后调用 gh 发布 GitHub Release
   -h, --help          显示本帮助
 EOF
 }
 
 ONLY=""
-PUBLISH=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --only)
@@ -39,10 +36,6 @@ while [[ $# -gt 0 ]]; do
       ;;
     --only=*)
       ONLY="${1#--only=}"
-      shift
-      ;;
-    --publish)
-      PUBLISH=1
       shift
       ;;
     -h|--help)
@@ -202,35 +195,6 @@ for f in "$DIST"/pagent-v*-macos-arm64.tar.gz "$DIST"/pagent-v*-windows-x64.zip;
 done
 mv "$TMP_SUMS" "$SUMS"
 cat "$SUMS"
-
-if [[ "$PUBLISH" -eq 1 ]]; then
-  TAG="v$VERSION"
-  if ! command -v gh >/dev/null 2>&1; then
-    echo "error: 未找到 gh（GitHub CLI），无法发布" >&2
-    exit 1
-  fi
-
-  FILES=()
-  if [[ -n "$MAC_ARTIFACT" && -f "$MAC_ARTIFACT" ]]; then
-    FILES+=("$MAC_ARTIFACT")
-  fi
-  if [[ -n "$WIN_ARTIFACT" && -f "$WIN_ARTIFACT" ]]; then
-    FILES+=("$WIN_ARTIFACT")
-  fi
-  if [[ ${#FILES[@]} -eq 0 ]]; then
-    echo "error: 没有可发布的本次构建产物" >&2
-    exit 1
-  fi
-
-  echo "==> 发布到 GitHub Release $TAG（gh）"
-  if gh release view "$TAG" >/dev/null 2>&1; then
-    echo "    release $TAG 已存在，上传并覆盖"
-    gh release upload "$TAG" "${FILES[@]}" --clobber
-  else
-    echo "    创建 release $TAG"
-    gh release create "$TAG" "${FILES[@]}" --title "PAgent $TAG" --generate-notes
-  fi
-fi
 
 echo ""
 echo "完成。产物："

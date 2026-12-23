@@ -49,8 +49,8 @@ web/          Vite + 原生 JavaScript（ES modules），无框架
   test/       dates.test.js dnd.test.js markdown.test.js labels.test.js label-dialog.test.js card.test.js
   index.html vite.config.js package.json
 .github/
-  workflows/  ci.yml（main push / pull request 的 Rust 与 Web CI；不执行 Release）
-scripts/      release.ps1 / release.sh（本地发布脚本）
+  workflows/  ci.yml（main push / pull request 的 Rust 与 Web CI）、release.yml（版本 tag 触发的双平台构建与 GitHub Release 发布）
+scripts/      release.ps1 / release.sh（本地构建与打包，不直接发布 Release）
 ```
 
 ## crates/core（pagent-core）

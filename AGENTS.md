@@ -96,7 +96,7 @@ npm --prefix web test
 
 - 调试构建下 rust-embed 直接从磁盘读取 `web/dist`：改完前端重新 `npm --prefix web run build` 后刷新页面即可；发布构建会把前端打进二进制。
 - 版本号取自根 `Cargo.toml` 的 `[workspace.package] version`，`pagent --version` 与之一致。
-- `.github/workflows/ci.yml` 在 `main` 的 push / pull request 上运行格式检查、Clippy、Rust 测试及 Web 测试和构建；也可手动触发。CI 不执行 Release 发布。
+- `.github/workflows/ci.yml` 在 `main` 的 push / pull request 上运行格式检查、Clippy、Rust 测试及 Web 测试和构建；也可手动触发。`.github/workflows/release.yml` 在推送与 `Cargo.toml` 版本一致的 `v<ver>` tag 时运行测试，构建 macOS arm64 与 Windows x64 产物、生成 SHA256 校验文件并创建 GitHub Release。
 
 ## 五、改动检查清单
 
@@ -121,14 +121,13 @@ npm --prefix web test
 
 ## 七、发布
 
-Release 仍由本地脚本执行；GitHub Actions 目前只运行 CI，不发布 Release。两个脚本都会先构建前端并检查 `web/dist/index.html`，产物放进 `dist/`，并生成覆盖 `dist/` 下所有平台发布产物的 `SHA256SUMS.txt`；压缩包内容为二进制 + `README.md`。
+Release 由 `.github/workflows/release.yml` 发布：推送与工作区版本一致的 `v<ver>` tag 后，GitHub Actions 自动测试、构建 macOS arm64 与 Windows x64 包、生成 `SHA256SUMS.txt` 并创建 GitHub Release。两个本地脚本仅用于构建与打包，不直接发布；均先构建前端并检查 `web/dist/index.html`，产物放入 `dist/`，压缩包内容为二进制 + `README.md`。
 
 **Windows**（`scripts\release.ps1`，只构建 `pagent-v<ver>-windows-x64.zip`）：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\release.ps1            # 构建、测试、打包
 powershell -ExecutionPolicy Bypass -File scripts\release.ps1 -SkipTests # 跳过测试
-powershell -ExecutionPolicy Bypass -File scripts\release.ps1 -Publish  # 额外发布到 GitHub Release
 ```
 
 **macOS**（`scripts/release.sh`，在 Apple Silicon Mac 上运行；构建 `pagent-v<ver>-macos-arm64.tar.gz` 并用 `cargo xwin` 交叉编译 `pagent-v<ver>-windows-x64.zip`）：
@@ -138,11 +137,10 @@ chmod +x scripts/release.sh
 ./scripts/release.sh                  # 构建两个平台 + 校验和
 ./scripts/release.sh --only mac       # 只构建 macOS 包
 ./scripts/release.sh --only windows   # 只用 cargo xwin 构建 Windows 包
-./scripts/release.sh --publish        # 构建后发布到 GitHub Release
 ```
 
-- 依赖：`cargo-xwin`（`cargo install cargo-xwin`）、`zip`（或 `python3`）、`gh`（仅发布时需要）。
-- 发布时 tag 为 `v<ver>`：release 已存在则 `gh release upload --clobber`，否则 `gh release create`。
+- 依赖：`cargo-xwin`（`cargo install cargo-xwin`）、`zip`（或 `python3`）。
+- GitHub Actions 发布时 tag 为 `v<ver>`，且必须与根 `Cargo.toml` 的版本号一致。
 - 改发布流程或产物内容时，记得同步更新本节和 `README.md` 的安装说明。
 - 交叉编译出的 `.exe` 无法在 Mac 上运行，发布前请在 Windows 上冒烟测试。
 - Windows 上未签名的 `pagent.exe` 可能触发 SmartScreen 警告；对外发布建议签名。

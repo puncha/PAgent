@@ -1,7 +1,7 @@
 ﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
-  构建并打包 PAgent 的 Windows x64 发布包。
+  本地构建并打包 PAgent 的 Windows x64 发布包。
 
 .DESCRIPTION
   步骤：
@@ -10,24 +10,17 @@
     3. 把 target\release\pagent.exe 与 README.md 打包成
        dist\pagent-v<ver>-windows-x64.zip（zip 内路径统一使用正斜杠）；
     4. 重新生成 dist\SHA256SUMS.txt（覆盖 dist 下所有平台的发布产物）；
-    5. 指定 -Publish 时调用 gh 发布：release 已存在则 upload --clobber，
-       否则 release create。
-
-.PARAMETER Publish
-  打包后通过 GitHub CLI（gh）发布到当前仓库的 GitHub Release。
+    5. GitHub Release 由 .github/workflows/release.yml 在推送版本 tag 时发布。
 
 .PARAMETER SkipTests
-  跳过发布前的 cargo test / npm test（默认会运行）。
+  跳过本地打包前的 cargo test / npm test（默认会运行）。
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File scripts\release.ps1
 
-.EXAMPLE
-  powershell -ExecutionPolicy Bypass -File scripts\release.ps1 -Publish
 #>
 [CmdletBinding()]
 param(
-    [switch]$Publish,
     [switch]$SkipTests
 )
 
@@ -159,30 +152,6 @@ Write-Step '生成 dist\SHA256SUMS.txt'
 $checksums = Update-Checksums -DistDir $distDir
 foreach ($line in $checksums.Lines) {
     Write-Host "    $line"
-}
-
-# 5. 发布（可选）
-if ($Publish) {
-    $tag = "v$version"
-    Write-Step "发布到 GitHub Release $tag（gh）"
-    if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
-        throw '未找到可用的 gh（GitHub CLI），无法发布'
-    }
-
-    $exists = $false
-    & gh release view $tag *> $null
-    if ($LASTEXITCODE -eq 0) {
-        $exists = $true
-    }
-
-    if ($exists) {
-        Write-Host "    release $tag 已存在，上传并覆盖 $artifactName"
-        Invoke-Native '上传 release 产物' { gh release upload $tag $artifactPath --clobber }
-    }
-    else {
-        Write-Host "    创建 release $tag"
-        Invoke-Native '创建 GitHub Release' { gh release create $tag $artifactPath --title "PAgent $tag" --generate-notes }
-    }
 }
 
 Write-Host ''

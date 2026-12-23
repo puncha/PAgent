@@ -74,7 +74,7 @@
 
 ## 四、环境与常用命令
 
-依赖：Rust 1.89+（`rustup`）、Node.js 20+ / npm。
+依赖：Rust 1.89+（`rustup`）、Node.js 26+ / npm。
 
 ```powershell
 # 前端依赖与构建（必须先构建前端，再构建 Rust；否则二进制里只有提示页）

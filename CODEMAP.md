@@ -49,7 +49,7 @@ web/          Vite + 原生 JavaScript（ES modules），无框架
   test/       dates.test.js dnd.test.js markdown.test.js labels.test.js label-dialog.test.js card.test.js
   index.html vite.config.js package.json
 .github/
-  workflows/  ci.yml（main push / pull request 的 Rust 与 Web CI）、release.yml（版本 tag 触发的双平台构建与 GitHub Release 发布）
+  workflows/  ci.yml（main push / pull request 的 Rust 与 Web CI，使用 Node.js 26）、release.yml（使用 Node.js 26；版本 tag 触发的双平台构建与 GitHub Release 发布）
 scripts/      release.ps1 / release.sh（本地构建与打包，不直接发布 Release）
 ```
 
@@ -137,7 +137,7 @@ scripts/      release.ps1 / release.sh（本地构建与打包，不直接发布
 | `src/markdown.js` | `renderMarkdown()`：`marked`（GFM、`breaks`）+ DOMPurify 消毒，链接新标签页打开，禁止表单控件与内嵌内容 |
 | `src/toast.js` | 轻量堆叠 toast 提示：最多同时 5 条，错误默认 5200 ms、其他 3200 ms，可点击关闭。通知规范：界面已直接反馈的操作成功不弹 toast；结果不明显或弹窗关闭后看不到结果的操作才弹成功 toast；失败必须提示（表单 / 弹窗内失败用弹窗错误区域，看板级失败用错误 toast） |
 | `src/style.css` | 全部样式：纸质日程本视觉、明暗主题、响应式布局；卡片左侧双轨条（`.card-rails` 内 `.card-prio-rail` 优先级色 + `.card-stripe` 标签分段色，窄屏收窄轨宽）；顶栏 `.label-tools` / `.btn-label-manage` 与标签管理弹窗（`.label-dialog`、`.label-row`、颜色选择、合并确认与删除警告） |
-| `index.html` / `vite.config.js` / `package.json` | 页面入口、Vite 配置、前端依赖与脚本（`build` / `test`） |
+| `index.html` / `vite.config.js` / `package.json` | 页面入口、Vite 配置、前端依赖与脚本（`build` / `test`）；`package.json` 要求 Node.js 26+ |
 
 ## 关键数据流
 

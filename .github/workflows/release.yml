@@ -101,7 +101,7 @@ jobs:
       - name: Build macOS arm64 package
         env:
           SKIP_TESTS: "1"
-        run: ./scripts/release.sh --only mac
+        run: bash scripts/release.sh --only mac
 
       - uses: actions/upload-artifact@v4
         with:

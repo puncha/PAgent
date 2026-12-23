@@ -44,6 +44,7 @@
 ## 快速开始
 
 1. 从 Release 下载 `pagent.exe`（Windows x64）或 `pagent`（macOS arm64），放进 `PATH`。
+   Release 由 GitHub Actions 在推送 `v<版本号>` tag 后构建并发布。
 2. 初始化 vault（`<PATH>` 是 Obsidian vault 根目录，目录不存在会自动创建；也可以指向已有的 Obsidian vault）：
 
    ```powershell

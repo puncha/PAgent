@@ -396,11 +396,45 @@ button {
 
 .period {
   display: flex;
-  flex-direction: column;
-  justify-content: center;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
   min-width: 0;
   padding-left: 13px;
   border-left: 1.5px dashed var(--rule-strong);
+}
+
+.period-text {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+}
+
+.month-nav {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  color: var(--ink);
+  background: transparent;
+  border: 1.5px solid transparent;
+  border-radius: 50%;
+  font-family: var(--font-serif);
+  font-size: 1.35rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.month-nav:hover {
+  background: var(--surface-2);
+  border-color: var(--rule-strong);
+}
+
+.month-nav:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .period-title {
@@ -795,6 +829,11 @@ button {
   overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: var(--rule-strong) transparent;
+}
+
+.edge-load-sentinel {
+  height: 1px;
+  pointer-events: none;
 }
 
 .weekday-head {

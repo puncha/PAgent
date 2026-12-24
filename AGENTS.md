@@ -118,7 +118,7 @@ npm --prefix web test
 | `crates/core/tests/store.rs` | 用临时目录作 vault 的 `VaultStore` 集成测试：增删改查、校验错误、rollover、排序与重编号、ID 前缀解析与歧义、重复 ID、非法文件与冲突副本、外部修改与 `done_at` 规范化、`check` 阈值与 `stale`、标签增删改合并、列表筛选与看板查询、恢复归档、回收站列表 / 恢复（冲突、归档保持、position、过期 rollover）/ 清空、reindex、备注往返与 CRLF |
 | `crates/server/tests/api.rs` | 用 `tower::ServiceExt::oneshot` 测各端点（含 400 / 404 / 409）、排序 / 移动 / 归档、回收站列表 / 恢复 / 冲突 / 清空、标签、check 与静态资源、文件监听同步外部修改 |
 | `crates/cli/tests/cli.rs` | 用 `assert_cmd` 的端到端测试：`vault init`、任务命令的 `--json` 输出结构与退出码、`rm --json` 与 `trash purge` 必须带 `--yes`、回收站命令、标签命令、`check` / `reindex` / 人类可读输出、CLI rollover、`serve --json` 与旧顶层命令被拒绝 |
-| `web/test/*.test.js` | vitest 覆盖 `dates.js`（日号、ISO 周、格式化）、`dnd.js`（拖拽规划与乐观移动）、`markdown.js`（渲染与消毒）、`labels.test.js`（标签校验与 core 规则一致、标签排序与乐观改名/改色/删除变换）、`label-dialog.test.js`（标签管理弹窗新建、重命名合并确认、改色、两步删除、失败回滚与错误提示）、`archive-dialog.test.js`（归档 / 回收站页签、回收站筛选、恢复冲突、无效条目、两步清空确认）、`card.test.js`（卡片双轨色条、优先级与标签渲染） |
+| `web/test/*.test.js` | vitest 覆盖 `dates.js`（日号、ISO 周、格式化）、`dnd.js`（拖拽规划与乐观移动）、`markdown.js`（渲染与消毒）、`labels.test.js`（标签校验与 core 规则一致、标签排序与乐观改名/改色/删除变换）、`label-dialog.test.js`（标签管理弹窗新建、重命名合并确认、改色、两步删除、失败回滚与错误提示）、`archive-dialog.test.js`（归档 / 回收站页签、回收站筛选、恢复冲突、无效条目、两步清空确认）、`card.test.js`（卡片双轨色条、优先级与标签渲染）、`prefs.test.js`（偏好解析容错与 `inboxCollapsed` 序列化）、`inbox-pane.test.js`（Inbox 折叠 class 与无障碍标签同步） |
 
 ## 七、发布
 

@@ -702,6 +702,54 @@ button {
   opacity: 0.55;
 }
 
+.inbox-toggle {
+  flex: none;
+  margin-left: auto;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--inbox-ink);
+  background: transparent;
+  border: 1.5px solid transparent;
+  border-radius: 5px;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.inbox-toggle:hover {
+  background: var(--inbox-input-bg);
+  border-color: var(--inbox-ink);
+}
+
+.inbox-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.inbox-toggle-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.1rem;
+  font-weight: 800;
+  line-height: 1;
+}
+
+/* Desktop (Inbox on the left): collapse towards / expand from the left. */
+.inbox-toggle-icon::before {
+  content: '‹';
+}
+
+.inbox-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 .inbox-hint {
   margin: 0 0 10px;
   font-size: 0.77rem;
@@ -806,6 +854,57 @@ button {
   outline: 2px dashed var(--accent);
   outline-offset: -3px;
   border-radius: 6px;
+}
+
+/* --------------------------------------------------------------------------
+   Inbox collapsed
+   -------------------------------------------------------------------------- */
+
+/* Left layout: shrink to a slim sticky-note rail with vertical title, count
+   badge and expand button; the board takes the remaining width. */
+.inbox-pane.is-collapsed {
+  width: 52px;
+  align-items: center;
+  padding: 28px 0 14px;
+}
+
+.inbox-pane.is-collapsed::before {
+  display: none;
+}
+
+.inbox-pane.is-collapsed .inbox-head {
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 0;
+}
+
+.inbox-pane.is-collapsed .inbox-title {
+  writing-mode: vertical-rl;
+  text-orientation: mixed;
+  font-size: 1.12rem;
+  line-height: 1;
+  letter-spacing: 0.05em;
+  user-select: none;
+}
+
+.inbox-pane.is-collapsed .inbox-count {
+  min-width: 26px;
+  height: 26px;
+  padding: 0 6px;
+  font-size: 0.76rem;
+}
+
+.inbox-pane.is-collapsed .inbox-toggle {
+  margin-left: 0;
+}
+
+.inbox-pane.is-collapsed .inbox-toggle-icon::before {
+  content: '›';
+}
+
+.inbox-pane.is-collapsed .inbox-body {
+  display: none;
 }
 
 /* --------------------------------------------------------------------------
@@ -2661,6 +2760,39 @@ body.modal-open {
     padding: 24px 12px 0;
     border-right: none;
     border-bottom: 2px solid var(--ink);
+  }
+
+  /* Top layout: collapse to a single header bar so the week board gains the
+     vertical space. */
+  .inbox-pane.is-collapsed {
+    width: auto;
+    max-height: none;
+    align-items: stretch;
+    padding: 8px 12px;
+  }
+
+  .inbox-pane.is-collapsed .inbox-head {
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .inbox-pane.is-collapsed .inbox-title {
+    writing-mode: horizontal-tb;
+    font-size: 1.45rem;
+    letter-spacing: -0.015em;
+  }
+
+  .inbox-pane.is-collapsed .inbox-toggle {
+    margin-left: auto;
+  }
+
+  .inbox-toggle-icon::before {
+    content: '▴';
+  }
+
+  .inbox-pane.is-collapsed .inbox-toggle-icon::before {
+    content: '▾';
   }
 
   .inbox-list {

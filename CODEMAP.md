@@ -45,8 +45,8 @@ crates/
     src/      main.rs（全局选项与系统命令）、task.rs（任务模块）、trash.rs（回收站模块）
     tests/    cli.rs（端到端测试）
 web/          Vite + 原生 JavaScript（ES modules），无框架
-  src/        main.js api.js task-dialog.js archive-dialog.js label-dialog.js labels.js dates.js dnd.js markdown.js toast.js dom.js card.js style.css
-  test/       dates.test.js dnd.test.js markdown.test.js labels.test.js label-dialog.test.js archive-dialog.test.js card.test.js
+  src/        main.js api.js task-dialog.js archive-dialog.js label-dialog.js labels.js dates.js dnd.js markdown.js toast.js dom.js card.js prefs.js inbox-pane.js style.css
+  test/       dates.test.js dnd.test.js markdown.test.js labels.test.js label-dialog.test.js archive-dialog.test.js card.test.js prefs.test.js inbox-pane.test.js
   index.html vite.config.js package.json
 .github/
   workflows/  ci.yml（main push / pull request 的 Rust 与 Web CI，使用 Node.js 26）、release.yml（使用 Node.js 26；版本 tag 触发的双平台构建与 GitHub Release 发布）
@@ -131,17 +131,19 @@ scripts/      release.ps1 / release.sh（本地构建与打包，不直接发布
 |---|---|
 | `src/dom.js` | `h()`：轻量 DOM 构造帮助函数（属性、`dataset`、`style` 自定义属性、事件与子节点装配） |
 | `src/card.js` | 任务卡渲染：`stripeFor()` 计算标签色轨（无标签回退 `--stripe-empty`、单标签纯色、最多前 4 个标签按 180deg 竖直等分渐变）；`cardFor()` 输出 `.card`（`prio-*` / `done`、可访问名称含优先级与标签），左侧双轨 `.card-rails` 依次放置优先级轨 `.card-prio-rail` 与标签轨 `.card-stripe`，以及时间、优先级 `!` 标记、标签 chip 与完成按钮 |
-| `src/main.js` | 看板主体：`state` 与渲染管线；固定 Inbox 列 + ISO 周网格（初始前后各加载若干周，滚动到边缘每次追加 4 周）；上下边缘哨兵（`IntersectionObserver`）可在哨兵进入视口时继续追加 4 周，避免目标月后为空白而停止加载；顶栏提供上 / 下月直接跳转，跳转后重建或复用周范围并定位目标周；`boardQueue` 串行化拉取 / 扩周 / 周范围切换，`mutationGen` 丢弃过期响应；标签 AND 筛选、密度切换（紧凑模式每格最多 3 张 + `+N` 展开）、周末开关、偏好存 `localStorage`（`pagent.prefs.v1`）；顶栏 `.label-tools`（动态筛选 chips + 常驻「管理标签」按钮）与 `openLabels()` 标签弹窗接线：对创建 / 改名（含合并）/ 改色 / 删除做快照、乐观更新 `labels`/`labelColors`/`filterLabels`/`tasks`、失败回滚、响应校正与静默全量刷新；拖拽接线与乐观更新、失败回滚 + toast；`quickAdd` / `toggleDone` / `performMove` 成功不弹 toast（界面已直接反馈），失败回滚并弹错误 toast；弹窗保存 / 归档 / 删除、归档恢复 / 永久删除、回收站恢复 / 清空走成功 toast；`openArchive()` 接线 `onTrashRestored`（成功 toast、静默刷新、有日期的活动任务跳转到对应日期）与 `onTrashPurged`；30 秒轮询与窗口 `focus` 重新拉取并重算"今天"；键盘快捷键（`n` / `t` / `d` / `l` / `/` / Esc）；新建 / 编辑 / 归档 / 标签管理弹窗接线 |
+| `src/main.js` | 看板主体：`state` 与渲染管线；固定 Inbox 列 + ISO 周网格（初始前后各加载若干周，滚动到边缘每次追加 4 周）；上下边缘哨兵（`IntersectionObserver`）可在哨兵进入视口时继续追加 4 周，避免目标月后为空白而停止加载；顶栏提供上 / 下月直接跳转，跳转后重建或复用周范围并定位目标周；`boardQueue` 串行化拉取 / 扩周 / 周范围切换，`mutationGen` 丢弃过期响应；标签 AND 筛选、密度切换（紧凑模式每格最多 3 张 + `+N` 展开）、周末开关、Inbox 折叠切换（`renderInboxCollapsed` / `setInboxCollapsed`，折叠状态随偏好持久化）、偏好存 `localStorage`（`pagent.prefs.v1`，读写经 `prefs.js`）；顶栏 `.label-tools`（动态筛选 chips + 常驻「管理标签」按钮）与 `openLabels()` 标签弹窗接线：对创建 / 改名（含合并）/ 改色 / 删除做快照、乐观更新 `labels`/`labelColors`/`filterLabels`/`tasks`、失败回滚、响应校正与静默全量刷新；拖拽接线与乐观更新、失败回滚 + toast；`quickAdd` / `toggleDone` / `performMove` 成功不弹 toast（界面已直接反馈），失败回滚并弹错误 toast；弹窗保存 / 归档 / 删除、归档恢复 / 永久删除、回收站恢复 / 清空走成功 toast；`openArchive()` 接线 `onTrashRestored`（成功 toast、静默刷新、有日期的活动任务跳转到对应日期）与 `onTrashPurged`；30 秒轮询与窗口 `focus` 重新拉取并重算"今天"；键盘快捷键（`n` / `t` / `d` / `l` / `/` / Esc）；新建 / 编辑 / 归档 / 标签管理弹窗接线 |
 | `src/api.js` | HTTP 封装：`ApiError` 与 `api.board/createTask/patchTask/deleteTask/archive/check/trash/restoreTrash/purgeTrash/purgeTrashEntry/labels/createLabel/patchLabel/deleteLabel`，统一解析 `{"error": "..."}`，每次请求带 30 秒 `AbortController` 超时；标签端点响应含 `task_count` |
 | `src/labels.js` | 纯标签规则与状态变换：`normalizeLabelToken()`（与 core 规则一致，供任务弹窗和标签弹窗复用）、`NEUTRAL_LABEL_COLOR`、按码点排序 `compareLabelNames()`/`sortLabelInfos()`、列表增删改与乐观改名合并 `replaceLabelInfo()`/`renameLabelInfoList()`/`recolorLabelInfo()`/`removeLabelFromList()`、任务标签列表重映射去重 `remapTaskLabels()`/`renameLabelOnTasks()`/`removeLabelFromTasks()`、筛选集合改名 `renameLabelInFilter()` |
 | `src/task-dialog.js` | 新建 / 编辑任务弹窗：全部字段（标题、日期、时间、优先级、标签、备注）、归档、删除；备注在消毒后的 Markdown 预览与编辑之间切换；从 `labels.js` 复用标签名校验；Tab 焦点循环与关闭后焦点恢复；自有 API 调用，通过回调通知看板刷新 |
 | `src/label-dialog.js` | 标签管理弹窗：本地列表状态；新建标签表单、行内重命名（目标已存在时显示合并确认与警告）、颜色选择即时改色、两步确认删除（4 秒未确认自动撤销、显示受影响任务数警告）；请求期间锁定弹窗与关闭，错误显示在弹窗错误区（删除失败另弹错误 toast），404 删除失败触发列表重载；Tab 焦点循环与关闭后焦点恢复；通过 `actions` 回调交给 `main.js` 执行请求与乐观更新 |
 | `src/archive-dialog.js` | 归档弹窗：顶部“归档 / 回收站”页签（`role="tablist"` + 方向键切换）；归档页按标题 + 备注搜索、恢复、两步确认永久删除；回收站页加载 `.pagent/trash/` 条目、按标题 / 备注 / 文件名本地筛选、无效条目禁用恢复并显示原因、恢复成功调用 `onTrashRestored(task)`、两步确认清空回收站（4 秒未确认自动撤销，切换页签 / 关闭弹窗取消）并调用 `onTrashPurged(count)`；失败在弹窗状态区提示并弹错误 toast；请求成功即使弹窗已关闭仍通知看板刷新；Tab 焦点循环 |
+| `src/prefs.js` | 界面偏好持久化：`PREFS_KEY`（`pagent.prefs.v1`）、`DEFAULT_PREFS`、`parsePrefs()`（容错解析 density / weekends / inboxCollapsed，损坏 JSON 回退默认值）、`serializePrefs()` |
+| `src/inbox-pane.js` | Inbox 折叠状态辅助：`applyInboxCollapsed()` 切换 `.inbox-pane.is-collapsed` 并同步按钮 `aria-expanded` / `aria-label` / `title`（侧栏与顶部两种布局的实际形态由 CSS 媒体查询决定） |
 | `src/dates.js` | 纯日历工具（"日号" = 自 1970-01-01 起的整数天）：`dayFromParts`/`partsFromDay`/`todayDay`、ISO 周计算与周号、日期格式化与解析；用 UTC 算术避免 DST 和时区偏移 |
 | `src/dnd.js` | 纯拖拽规划（不碰 DOM）：`columnKeyOf()`、`planOptimisticMove()` 等，输入目标列 ID 顺序得到 `before_id` / `after_id`、`date` 变化与乐观布局 |
 | `src/markdown.js` | `renderMarkdown()`：`marked`（GFM、`breaks`）+ DOMPurify 消毒，链接新标签页打开，禁止表单控件与内嵌内容 |
 | `src/toast.js` | 轻量堆叠 toast 提示：最多同时 5 条，错误默认 5200 ms、其他 3200 ms，可点击关闭。通知规范：界面已直接反馈的操作成功不弹 toast；结果不明显或弹窗关闭后看不到结果的操作才弹成功 toast；失败必须提示（表单 / 弹窗内失败用弹窗错误区域，看板级失败用错误 toast） |
-| `src/style.css` | 全部样式：纸质日程本视觉、明暗主题、响应式布局；卡片左侧双轨条（`.card-rails` 内 `.card-prio-rail` 优先级色 + `.card-stripe` 标签分段色，窄屏收窄轨宽）；顶栏 `.label-tools` / `.btn-label-manage` 与标签管理弹窗（`.label-dialog`、`.label-row`、颜色选择、合并确认与删除警告）；归档弹窗与回收站页签（`.archive-tabs`、`.archive-trash-bar`、`.archive-item.is-invalid`、`.btn-danger.confirming` 及窄屏适配） |
+| `src/style.css` | 全部样式：纸质日程本视觉、明暗主题、响应式布局；Inbox 折叠样式（`.inbox-pane.is-collapsed` 在宽屏左侧收成竖排标题窄条、在 ≤1120px 顶部布局收成单行标题栏，`.inbox-toggle` 图标随布局切换方向）；卡片左侧双轨条（`.card-rails` 内 `.card-prio-rail` 优先级色 + `.card-stripe` 标签分段色，窄屏收窄轨宽）；顶栏 `.label-tools` / `.btn-label-manage` 与标签管理弹窗（`.label-dialog`、`.label-row`、颜色选择、合并确认与删除警告）；归档弹窗与回收站页签（`.archive-tabs`、`.archive-trash-bar`、`.archive-item.is-invalid`、`.btn-danger.confirming` 及窄屏适配） |
 | `index.html` / `vite.config.js` / `package.json` | 页面入口、Vite 配置、前端依赖与脚本（`build` / `test`）；`package.json` 要求 Node.js 26+ |
 
 ## 关键数据流
@@ -272,3 +274,5 @@ CLI trash.rs::run / server trash handler / archive-dialog.js
 | `web/test/label-dialog.test.js` | `web/src/label-dialog.js`（新建、重命名合并确认、改色、两步删除、失败回滚与错误提示） |
 | `web/test/archive-dialog.test.js` | `web/src/archive-dialog.js`（归档 / 回收站页签、回收站筛选、恢复、无效条目、两步清空确认与错误提示） |
 | `web/test/card.test.js` | `web/src/card.js`（`cardFor`、`stripeFor`） |
+| `web/test/prefs.test.js` | `web/src/prefs.js`（默认值、偏好解析容错、`inboxCollapsed` 序列化往返） |
+| `web/test/inbox-pane.test.js` | `web/src/inbox-pane.js`（折叠 / 展开 class 与 `aria-expanded` / 标签同步） |

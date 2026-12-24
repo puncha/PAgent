@@ -13,6 +13,8 @@ import { columnKeyOf, planOptimisticMove } from './dnd.js';
 import { api } from './api.js';
 import { cardFor } from './card.js';
 import { h } from './dom.js';
+import { applyInboxCollapsed } from './inbox-pane.js';
+import { PREFS_KEY, parsePrefs, serializePrefs } from './prefs.js';
 import { toast } from './toast.js';
 import { openTaskDialog } from './task-dialog.js';
 import { openArchiveDialog } from './archive-dialog.js';
@@ -36,7 +38,6 @@ const LOAD_MORE_WEEKS = 4;
 const EDGE_PX = 380;
 const GUTTER_W = 60;
 const COMPACT_LIMIT = 3;
-const PREFS_KEY = 'pagent.prefs.v1';
 
 // ---------------------------------------------------------------------------
 // State
@@ -52,6 +53,7 @@ const state = {
   filterLabels: new Set(),
   density: 'comfort', // 'comfort' | 'compact'
   weekends: true,
+  inboxCollapsed: false,
   expanded: new Set(), // column keys expanded from "+N" in compact mode
   drag: null, // { taskId, fromKey }
   modalOpen: false,
@@ -81,11 +83,10 @@ function pad2(n) {
 
 function loadPrefs() {
   try {
-    const raw = localStorage.getItem(PREFS_KEY);
-    if (!raw) return;
-    const parsed = JSON.parse(raw);
-    if (parsed.density === 'compact' || parsed.density === 'comfort') state.density = parsed.density;
-    if (typeof parsed.weekends === 'boolean') state.weekends = parsed.weekends;
+    const prefs = parsePrefs(localStorage.getItem(PREFS_KEY));
+    state.density = prefs.density;
+    state.weekends = prefs.weekends;
+    state.inboxCollapsed = prefs.inboxCollapsed;
   } catch {
     /* localStorage may be unavailable; defaults are fine */
   }
@@ -93,7 +94,7 @@ function loadPrefs() {
 
 function savePrefs() {
   try {
-    localStorage.setItem(PREFS_KEY, JSON.stringify({ density: state.density, weekends: state.weekends }));
+    localStorage.setItem(PREFS_KEY, serializePrefs(state));
   } catch {
     /* ignore */
   }
@@ -153,17 +154,22 @@ function buildShell() {
       </div>
     </header>
     <main class="layout">
-      <aside class="inbox-pane" aria-label="Inbox">
+      <aside class="inbox-pane" id="inbox-pane" aria-label="Inbox">
         <div class="inbox-head">
           <h2 class="inbox-title">Inbox</h2>
           <span class="inbox-count" id="inbox-count" aria-label="Inbox 任务数">0</span>
+          <button type="button" class="inbox-toggle" id="inbox-toggle" aria-expanded="true" aria-controls="inbox-body" title="折叠 Inbox" aria-label="折叠 Inbox">
+            <span class="inbox-toggle-icon" aria-hidden="true"></span>
+          </button>
         </div>
-        <p class="inbox-hint">随手记下，稍后再排进周计划。</p>
-        <form class="quick-add" id="quick-add-form" autocomplete="off">
-          <input type="text" id="quick-add-input" name="title" placeholder="记一笔，回车收进 Inbox…" maxlength="200" aria-label="快速添加到 Inbox" />
-          <button type="submit" class="quick-add-btn" title="添加到 Inbox" aria-label="添加到 Inbox">↵</button>
-        </form>
-        <div class="inbox-list column" id="inbox-list" data-column="inbox" role="list" aria-label="Inbox 任务"></div>
+        <div class="inbox-body" id="inbox-body">
+          <p class="inbox-hint">随手记下，稍后再排进周计划。</p>
+          <form class="quick-add" id="quick-add-form" autocomplete="off">
+            <input type="text" id="quick-add-input" name="title" placeholder="记一笔，回车收进 Inbox…" maxlength="200" aria-label="快速添加到 Inbox" />
+            <button type="submit" class="quick-add-btn" title="添加到 Inbox" aria-label="添加到 Inbox">↵</button>
+          </form>
+          <div class="inbox-list column" id="inbox-list" data-column="inbox" role="list" aria-label="Inbox 任务"></div>
+        </div>
       </aside>
       <section class="board-pane" aria-label="周计划">
         <div class="board-scroll" id="board-scroll">
@@ -188,7 +194,9 @@ function buildShell() {
   els.btnWeekends = document.getElementById('btn-weekends');
   els.btnArchive = document.getElementById('btn-archive');
   els.btnNew = document.getElementById('btn-new');
+  els.inboxPane = document.getElementById('inbox-pane');
   els.inboxCount = document.getElementById('inbox-count');
+  els.inboxToggle = document.getElementById('inbox-toggle');
   els.quickAddForm = document.getElementById('quick-add-form');
   els.quickAddInput = document.getElementById('quick-add-input');
   els.inboxList = document.getElementById('inbox-list');
@@ -359,6 +367,20 @@ function renderInbox() {
   els.inboxCount.classList.toggle('is-empty', ids.length === 0);
   els.inboxCount.setAttribute('aria-label', `Inbox 任务数：${ids.length}`);
   els.inboxList.replaceChildren(...columnChildren('inbox', ids));
+}
+
+function renderInboxCollapsed() {
+  applyInboxCollapsed(els.inboxPane, els.inboxToggle, state.inboxCollapsed);
+}
+
+function setInboxCollapsed(collapsed) {
+  const next = Boolean(collapsed);
+  if (state.inboxCollapsed === next) return;
+  state.inboxCollapsed = next;
+  savePrefs();
+  renderInboxCollapsed();
+  updatePeriodFromScroll();
+  maybeLoadMore();
 }
 
 function dayCell(day) {
@@ -1437,6 +1459,9 @@ function bindEvents() {
     const chip = target.closest('[data-label]');
     if (chip) toggleLabelFilter(chip.dataset.label);
   });
+  els.inboxToggle.addEventListener('click', () => {
+    setInboxCollapsed(!state.inboxCollapsed);
+  });
   els.quickAddForm.addEventListener('submit', quickAdd);
 
   els.scroll.addEventListener('scroll', onBoardScroll, { passive: true });
@@ -1514,6 +1539,7 @@ async function init() {
   for (let i = -INITIAL_WEEKS_BEFORE; i <= INITIAL_WEEKS_AFTER; i += 1) state.weeks.push(currentWeek + i * 7);
 
   renderControls();
+  renderInboxCollapsed();
   renderWeekdayHead();
   renderInbox();
   renderWeeks();

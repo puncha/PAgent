@@ -632,7 +632,83 @@ async fn check_endpoint_and_static_assets() {
         let bytes = resp.into_body().collect().await.unwrap().to_bytes();
         let text = String::from_utf8_lossy(&bytes);
         assert!(text.to_lowercase().contains("<html"), "{uri}: {text}");
+        if uri == "/" {
+            assert!(text.contains("/favicon.ico"));
+            assert!(text.contains("/icons/apple-touch-icon.png"));
+            assert!(text.contains("/site.webmanifest"));
+            assert!(!text.contains("data:image/svg+xml"));
+        }
     }
+    // App icons and the web app manifest are embedded and served with image/manifest MIME types.
+    for (uri, content_type, magic) in [
+        ("/favicon.ico", "image/x-icon", &b"\x00\x00\x01\x00"[..]),
+        (
+            "/icons/favicon-16x16.png",
+            "image/png",
+            &b"\x89PNG\r\n\x1a\n"[..],
+        ),
+        (
+            "/icons/favicon-32x32.png",
+            "image/png",
+            &b"\x89PNG\r\n\x1a\n"[..],
+        ),
+        (
+            "/icons/apple-touch-icon.png",
+            "image/png",
+            &b"\x89PNG\r\n\x1a\n"[..],
+        ),
+        (
+            "/icons/icon-192.png",
+            "image/png",
+            &b"\x89PNG\r\n\x1a\n"[..],
+        ),
+        (
+            "/icons/icon-512.png",
+            "image/png",
+            &b"\x89PNG\r\n\x1a\n"[..],
+        ),
+        (
+            "/icons/icon-maskable-192.png",
+            "image/png",
+            &b"\x89PNG\r\n\x1a\n"[..],
+        ),
+        (
+            "/icons/icon-maskable-512.png",
+            "image/png",
+            &b"\x89PNG\r\n\x1a\n"[..],
+        ),
+        ("/site.webmanifest", "application/manifest+json", &b"{"[..]),
+    ] {
+        let req = Request::builder()
+            .method(Method::GET)
+            .uri(uri)
+            .body(Body::empty())
+            .unwrap();
+        let resp = t.app.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK, "{uri}");
+        assert_eq!(
+            resp.headers().get(header::CONTENT_TYPE).unwrap(),
+            content_type,
+            "{uri}"
+        );
+        let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+        assert!(bytes.starts_with(magic), "{uri} has unexpected magic bytes");
+    }
+    let (status, manifest) = t.get("/site.webmanifest").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(manifest["short_name"], "PAgent");
+    assert_eq!(manifest["start_url"], "/");
+    let icons = manifest["icons"].as_array().unwrap();
+    assert_eq!(icons.len(), 4);
+    assert!(icons
+        .iter()
+        .any(|icon| icon["src"] == "/icons/icon-512.png" && icon["purpose"] == "any"));
+    assert!(
+        icons
+            .iter()
+            .any(|icon| icon["src"] == "/icons/icon-maskable-512.png"
+                && icon["purpose"] == "maskable")
+    );
     // Missing static file with extension → 404.
     let req = Request::builder()
         .method(Method::GET)

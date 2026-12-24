@@ -346,19 +346,13 @@ button {
 }
 
 .brand-mark {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  display: block;
   width: 34px;
   height: 34px;
-  font-family: var(--font-serif);
-  font-weight: 900;
-  font-size: 1.35rem;
-  line-height: 1;
-  color: var(--accent-ink);
-  background: var(--accent);
+  object-fit: cover;
+  background: var(--surface-2);
   border: 2px solid var(--ink);
-  border-radius: 7px;
+  border-radius: 8px;
   box-shadow: 2.5px 2.5px 0 var(--shadow);
   transform: rotate(-3deg);
 }

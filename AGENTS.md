@@ -64,7 +64,7 @@
 7. **ID 与状态规则**：任务 ID 为 ULID；ID 前缀至少 4 位、不区分大小写、不唯一时报 `conflict` 并带 `candidates`；过期未完成任务自动 rollover（rollover 不更新 `updated_at`）；恢复归档任务时重新追加并再次 rollover。
 8. **容错**：不合法任务文件只隔离并报告，不影响其他任务；重复 ID 按路径字典序取最小者，且 `done`/`done_at` 规范化写回只作用于正本，非正本副本绝不改写；`*-conflict*` 文件作为同步冲突副本跳过；外部修改先按 mtime + size 快路径判断、再用哈希确认，并有 60 秒全量哈希对账；`tasks_dir` 禁止以 `.` 开头的路径段（扫描器会跳过点开头路径）。
 9. **前端约束**：保持 Vite + 原生 ES modules，不引入 UI 框架；备注 Markdown 渲染必须经过 DOMPurify 消毒；前端只通过 `web/src/api.js` 调用 HTTP API，直接改状态前先走乐观更新 + 失败回滚的既有模式。
-10. **依赖**：新增依赖前先确认确有必要；Rust 依赖统一声明在根 `Cargo.toml` 的 `[workspace.dependencies]`，crate 内用 `workspace = true` 引用。
+10. **依赖**：新增依赖前先确认确有必要；Rust 依赖统一声明在根 `Cargo.toml` 的 `[workspace.dependencies]`，crate 内用 `workspace = true` 引用。应用图标以 `resources/app-icon.png` 为母版，由 `scripts/generate_icons.py`（仅生成资源时使用 Python 3 + Pillow，运行时无依赖）生成 `resources/pagent.ico`、`resources/pagent.icns` 与 `web/public` 下的 PNG / ICO 和 `site.webmanifest`；Windows 可执行文件图标由 `crates/cli/build.rs` 在构建时嵌入 `resources/pagent.ico`。改母版或脚本后重新生成并构建前端，产物随源码提交。
 11. **安全与非目标**：见 `README.md`「安全与非目标」，不得擅自实现其中列出的非目标功能；Web 服务默认只监听 `127.0.0.1`，不要默认放开认证或对外监听。
 12. **通知反馈规范（Web toast）**：
     - 界面已直接展示结果的操作（Inbox 快速添加、勾选完成、拖拽移动等）成功时不弹成功 toast，避免对高频操作重复打扰；这类操作保持乐观更新，失败必须回滚界面并弹出错误 toast。
@@ -81,6 +81,9 @@
 # 前端依赖与构建（必须先构建前端，再构建 Rust；否则二进制里只有提示页）
 npm --prefix web install
 npm --prefix web run build
+
+# 重新生成应用图标与 Web 图标 / site.webmanifest（可选；需要 Python 3 + Pillow）
+python scripts/generate_icons.py
 
 # 调试构建（内嵌 web/dist）
 cargo build
@@ -104,6 +107,7 @@ npm --prefix web test
 - [ ] 实现符合第三部分的硬性约束；新增行为有对应测试（core 单元 / store 集成 / server / cli / web 按层放置，见下）。
 - [ ] `cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace` 通过。
 - [ ] 改动了前端：`npm --prefix web test` 通过，并重新执行 `npm --prefix web run build`。
+- [ ] 改了图标母版或 `scripts/generate_icons.py`：重新运行 `python scripts/generate_icons.py`，重新构建前端并确认 `web/dist` 包含 `favicon.ico`、`site.webmanifest` 与 `icons/`，以及 `resources/pagent.ico` / `resources/pagent.icns` 已更新。
 - [ ] 改了 frontmatter 解析 / 渲染：通过 Markdown 往返保真、未知键与注释保留相关测试。
 - [ ] 改了 HTTP API：同步 `crates/server/tests/api.rs`、`web/src/api.js` 和 `README.md`「HTTP API」。
 - [ ] 改了 CLI：同步 `crates/cli/tests/cli.rs` 和 `README.md`「CLI 参考」，并保持 `--json` 输出结构与退出码一致。
@@ -116,7 +120,7 @@ npm --prefix web test
 |---|---|
 | `crates/core/src/**` 内 `#[cfg(test)]` | 各模块单元测试：`frontmatter.rs`（往返保真、标题改别名、未知键与注释、备注换行、校验与 `done` 规范化）、`labels.rs`（哈希颜色、标签名校验、`labels.yaml` 往返）、`yamlutil.rs`（引号规则）、`config.rs`（`tasks_dir` 清洗、vault 标识、配置读写）、`ulid.rs`、`timeutil.rs` |
 | `crates/core/tests/store.rs` | 用临时目录作 vault 的 `VaultStore` 集成测试：增删改查、校验错误、rollover、排序与重编号、ID 前缀解析与歧义、重复 ID、非法文件与冲突副本、外部修改与 `done_at` 规范化、`check` 阈值与 `stale`、标签增删改合并、列表筛选与看板查询、恢复归档、回收站列表 / 恢复（冲突、归档保持、position、过期 rollover）/ 清空、reindex、备注往返与 CRLF |
-| `crates/server/tests/api.rs` | 用 `tower::ServiceExt::oneshot` 测各端点（含 400 / 404 / 409）、排序 / 移动 / 归档、回收站列表 / 恢复 / 冲突 / 清空、标签、check 与静态资源、文件监听同步外部修改 |
+| `crates/server/tests/api.rs` | 用 `tower::ServiceExt::oneshot` 测各端点（含 400 / 404 / 409）、排序 / 移动 / 归档、回收站列表 / 恢复 / 冲突 / 清空、标签、check 与静态资源（含 favicon / 图标 / `site.webmanifest`）、文件监听同步外部修改 |
 | `crates/cli/tests/cli.rs` | 用 `assert_cmd` 的端到端测试：`vault init`、任务命令的 `--json` 输出结构与退出码、`rm --json` 与 `trash purge` 必须带 `--yes`、回收站命令、标签命令、`check` / `reindex` / 人类可读输出、CLI rollover、`serve --json` 与旧顶层命令被拒绝 |
 | `web/test/*.test.js` | vitest 覆盖 `dates.js`（日号、ISO 周、格式化）、`dnd.js`（拖拽规划与乐观移动）、`markdown.js`（渲染与消毒）、`labels.test.js`（标签校验与 core 规则一致、标签排序与乐观改名/改色/删除变换）、`label-dialog.test.js`（标签管理弹窗新建、重命名合并确认、改色、两步删除、失败回滚与错误提示）、`archive-dialog.test.js`（归档 / 回收站页签、回收站筛选、恢复冲突、无效条目、两步清空确认）、`card.test.js`（卡片双轨色条、优先级与标签渲染）、`prefs.test.js`（偏好解析容错与 `inboxCollapsed` 序列化）、`inbox-pane.test.js`（Inbox 折叠 class 与无障碍标签同步） |
 

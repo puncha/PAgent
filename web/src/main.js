@@ -121,7 +121,7 @@ function buildShell() {
     <header class="topbar">
       <div class="masthead">
         <div class="brand" aria-label="PAgent 周计划">
-          <span class="brand-mark" aria-hidden="true">P</span>
+          <img class="brand-mark" src="/icons/icon-192.png" alt="" width="34" height="34" aria-hidden="true" draggable="false" />
           <span class="brand-name">PAgent</span>
           <span class="brand-tag">周计划</span>
         </div>

@@ -1481,3 +1481,161 @@ fn dot_prefixed_tasks_dir_is_rejected() {
     .unwrap_err();
     assert_eq!(err.kind, ErrorKind::Validation);
 }
+
+#[test]
+fn trash_list_restore_conflict_archive_and_purge() {
+    let fx = Fixture::new();
+    let mut store = fx.store();
+    let day = today() + Duration::days(2);
+    let a = store
+        .add(NewTask {
+            title: "回收站任务".into(),
+            notes: "第一行\n\n第二行".into(),
+            date: Some(day),
+            time: Some("09:30".into()),
+            priority: 2,
+            labels: vec!["work".into()],
+        })
+        .unwrap();
+    let b = store.add(new_task("同列任务", Some(day))).unwrap();
+
+    let deleted = store.delete(&a.id).unwrap();
+    assert!(fx.vault.join(&deleted.trash_path).is_file());
+    let entries = store.trash().unwrap();
+    assert_eq!(entries.len(), 1);
+    let entry = &entries[0];
+    assert_eq!(entry.trash_path, deleted.trash_path);
+    assert_eq!(
+        entry.name,
+        Path::new(&deleted.trash_path)
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+    );
+    assert!(entry.valid);
+    assert_eq!(entry.id.as_deref(), Some(a.id.as_str()));
+    assert_eq!(entry.title.as_deref(), Some("回收站任务"));
+    assert_eq!(entry.notes.as_deref(), Some("第一行\n\n第二行"));
+    assert_eq!(entry.date, Some(day));
+    assert_eq!(entry.time.as_deref(), Some("09:30"));
+    assert_eq!(entry.priority, Some(2));
+    assert_eq!(entry.labels, vec!["work"]);
+    assert_eq!(entry.archived, Some(false));
+
+    // Restoring appends to the end of the date column and accepts a lowercase
+    // ID prefix.
+    let c = store.add(new_task("后加任务", Some(day))).unwrap();
+    let restored = store
+        .restore_trash(&a.id[..8].to_ascii_lowercase())
+        .unwrap();
+    assert_eq!(restored.id, a.id);
+    assert_eq!(restored.title, "回收站任务");
+    assert_eq!(restored.notes, "第一行\n\n第二行");
+    assert_eq!(restored.priority, 2);
+    assert_eq!(restored.labels, vec!["work"]);
+    assert_eq!(restored.date, Some(day));
+    assert!(!restored.archived);
+    assert!(
+        restored.position > c.position && c.position > b.position,
+        "{} > {} > {}",
+        restored.position,
+        c.position,
+        b.position
+    );
+    assert!(!fx.vault.join(&deleted.trash_path).exists());
+    assert!(store.trash().unwrap().is_empty());
+    assert_eq!(
+        store
+            .board(None, None)
+            .unwrap()
+            .tasks
+            .iter()
+            .filter(|t| t.id == a.id)
+            .count(),
+        1
+    );
+
+    // Restoring an archived task preserves archived state, keeps its date and
+    // appends its position without applying rollover.
+    let archived = store
+        .update(
+            &b.id,
+            TaskChanges {
+                archived: Some(true),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let deleted_b = store.delete(&b.id).unwrap();
+    let entries = store.trash().unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].archived, Some(true));
+    let restored_b = store.restore_trash(&deleted_b.trash_path).unwrap();
+    assert!(restored_b.archived);
+    assert_eq!(restored_b.date, archived.date);
+    assert!(
+        restored_b.position > restored.position,
+        "{} > {}",
+        restored_b.position,
+        restored.position
+    );
+    assert!(store
+        .board(None, None)
+        .unwrap()
+        .tasks
+        .iter()
+        .all(|t| t.id != b.id));
+    assert_eq!(store.archived(None).unwrap().len(), 1);
+
+    // A live task with the same ID blocks restore with a conflict and leaves
+    // the trash file intact.
+    let deleted_a = store.delete(&a.id).unwrap();
+    let content = fs::read_to_string(fx.vault.join(&deleted_a.trash_path)).unwrap();
+    let abs = fx.vault.join(&a.path);
+    fs::create_dir_all(abs.parent().unwrap()).unwrap();
+    fs::write(&abs, content).unwrap();
+    let err = store.restore_trash(&deleted_a.trash_path).unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Conflict, "{err:?}");
+    assert!(fx.vault.join(&deleted_a.trash_path).is_file());
+
+    // Invalid trash files are listed and reported instead of blocking the list,
+    // and restoring them is a validation error.
+    fs::write(fx.vault.join(".pagent/trash/plain.md"), "普通笔记\n").unwrap();
+    let entries = store.trash().unwrap();
+    let invalid = entries.iter().find(|e| e.name == "plain.md").unwrap();
+    assert!(!invalid.valid);
+    assert!(invalid.error.is_some());
+    let err = store.restore_trash("plain.md").unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Validation);
+
+    // Purging empties every remaining entry, including invalid files.
+    assert_eq!(store.purge_trash().unwrap(), 2);
+    assert!(store.trash().unwrap().is_empty());
+    let err = store.restore_trash("plain.md").unwrap_err();
+    assert_eq!(err.kind, ErrorKind::NotFound);
+}
+
+#[test]
+fn restoring_overdue_trash_task_rolls_over_to_today() {
+    let fx = Fixture::new();
+    let mut store = fx.store();
+    let today_task = store.add(new_task("今天的任务", Some(today()))).unwrap();
+
+    let id = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    let mut old = meta(id, "过期任务");
+    old.date = Some(today() - Duration::days(1));
+    let abs = fx.vault.join(".pagent/trash/old-task.md");
+    fs::create_dir_all(abs.parent().unwrap()).unwrap();
+    fs::write(&abs, render_new_task_markdown(&old, "过期备注")).unwrap();
+
+    let restored = store.restore_trash("old-task.md").unwrap();
+    assert_eq!(restored.id, id);
+    assert_eq!(restored.date, Some(today()));
+    assert!(restored.position > today_task.position);
+    assert_eq!(restored.notes, "过期备注");
+    let text = fs::read_to_string(fx.vault.join(&restored.path)).unwrap();
+    assert!(
+        text.contains(&format!("date: {}", today().format("%Y-%m-%d"))),
+        "{text}"
+    );
+}

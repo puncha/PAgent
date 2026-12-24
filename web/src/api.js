@@ -84,6 +84,22 @@ export const api = {
   archive(q) {
     return request('GET', `/api/archive${buildQuery({ q })}`);
   },
+  /** Trash files; resolves to `{ entries: [{ name, trash_path, ... }] }`. */
+  trash() {
+    return request('GET', '/api/trash');
+  },
+  /** Restore one trashed task by trash file name (or task ID); resolves to the Task. */
+  restoreTrash(name) {
+    return request('POST', `/api/trash/${enc(name)}/restore`);
+  },
+  /** Permanently delete every file in the trash. */
+  purgeTrash() {
+    return request('DELETE', '/api/trash');
+  },
+  /** Permanently delete one trashed file by name. */
+  purgeTrashEntry(name) {
+    return request('DELETE', `/api/trash/${enc(name)}`);
+  },
   check() {
     return request('GET', '/api/check');
   },

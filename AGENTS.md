@@ -46,7 +46,7 @@
 
 ## 二、项目速览
 
-- Rust workspace：`crates/core`（pagent-core：模型、frontmatter 编辑、VaultStore、SQLite 索引、rollover、排序、check）、`crates/server`（pagent-server：axum API + 内嵌前端 + 文件监听）、`crates/cli`（二进制 `pagent`）。
+- Rust workspace：`crates/core`（pagent-core：模型、frontmatter 编辑、VaultStore、SQLite 索引、rollover、排序、check、回收站）、`crates/server`（pagent-server：axum API + 内嵌前端 + 文件监听）、`crates/cli`（二进制 `pagent`）。
 - 前端：`web/`，Vite + 原生 JavaScript（ES modules），无框架；构建产物 `web/dist` 由 `crates/server` 通过 rust-embed 嵌入二进制。
 - 数据：Obsidian vault 里的 Markdown 任务文件是唯一事实来源；SQLite（`index.db`）只是可删除重建的本机索引缓存。
 - 用户视角的完整说明（功能、CLI、API、格式）见 `README.md`；源码导航见 `CODEMAP.md`。
@@ -68,9 +68,10 @@
 11. **安全与非目标**：见 `README.md`「安全与非目标」，不得擅自实现其中列出的非目标功能；Web 服务默认只监听 `127.0.0.1`，不要默认放开认证或对外监听。
 12. **通知反馈规范（Web toast）**：
     - 界面已直接展示结果的操作（Inbox 快速添加、勾选完成、拖拽移动等）成功时不弹成功 toast，避免对高频操作重复打扰；这类操作保持乐观更新，失败必须回滚界面并弹出错误 toast。
-    - 仅在结果不明显或弹窗关闭后看不到结果时弹成功 toast（弹窗保存 / 创建 / 归档 / 删除、归档弹窗恢复 / 永久删除、复制任务 ID 等）。
+    - 仅在结果不明显或弹窗关闭后看不到结果时弹成功 toast（弹窗保存 / 创建 / 归档 / 删除、归档弹窗恢复 / 永久删除、回收站恢复 / 清空、复制任务 ID 等）。
     - 所有失败必须明确提示：看板级失败用错误 toast；表单校验与弹窗内操作失败显示在弹窗自身的错误区域或状态栏。后台静默同步连续失败只在首次失败时弹 toast，恢复后再失败可再次提示。
     - 用户可见的反馈行为以 `README.md`「功能一览」为准，改前端提示逻辑时同步核对。
+13. **回收站规则**：`.pagent/trash/` 是回收站唯一存放位置，列表 / 恢复 / 清空直接读写该目录而不依赖 SQLite（删索引或 `reindex` 后仍可用）；不得把回收站文件扫描进任务索引。无效回收站文件保留在列表中并标记 `valid: false`，恢复报 `validation`；恢复时任务 ID 或目标路径已存在必须报 `conflict`，保留 `archived`/`done` 等原状态、重算 `position`、更新 `updated_at`，未归档的过期任务再 rollover；清空必须显式确认（CLI `trash purge` 必须带 `--yes`，Web 回收站页签两步确认），清空只删除 `.pagent/trash/` 下的内容。
 
 ## 四、环境与常用命令
 
@@ -114,10 +115,10 @@ npm --prefix web test
 | 测试位置 | 测什么 |
 |---|---|
 | `crates/core/src/**` 内 `#[cfg(test)]` | 各模块单元测试：`frontmatter.rs`（往返保真、标题改别名、未知键与注释、备注换行、校验与 `done` 规范化）、`labels.rs`（哈希颜色、标签名校验、`labels.yaml` 往返）、`yamlutil.rs`（引号规则）、`config.rs`（`tasks_dir` 清洗、vault 标识、配置读写）、`ulid.rs`、`timeutil.rs` |
-| `crates/core/tests/store.rs` | 用临时目录作 vault 的 `VaultStore` 集成测试：增删改查、校验错误、rollover、排序与重编号、ID 前缀解析与歧义、重复 ID、非法文件与冲突副本、外部修改与 `done_at` 规范化、`check` 阈值与 `stale`、标签增删改合并、列表筛选与看板查询、恢复归档、reindex、备注往返与 CRLF |
-| `crates/server/tests/api.rs` | 用 `tower::ServiceExt::oneshot` 测各端点（含 400 / 404 / 409）、排序 / 移动 / 归档、标签、check 与静态资源、文件监听同步外部修改 |
-| `crates/cli/tests/cli.rs` | 用 `assert_cmd` 的端到端测试：`vault init`、任务命令的 `--json` 输出结构与退出码、`rm --json` 需要 `--yes`、标签命令、`check` / `reindex` / 人类可读输出、CLI rollover、`serve --json` 与旧顶层命令被拒绝 |
-| `web/test/*.test.js` | vitest 覆盖 `dates.js`（日号、ISO 周、格式化）、`dnd.js`（拖拽规划与乐观移动）、`markdown.js`（渲染与消毒）、`labels.test.js`（标签校验与 core 规则一致、标签排序与乐观改名/改色/删除变换）、`label-dialog.test.js`（标签管理弹窗新建、重命名合并确认、改色、两步删除、失败回滚与错误提示）、`card.test.js`（卡片双轨色条、优先级与标签渲染） |
+| `crates/core/tests/store.rs` | 用临时目录作 vault 的 `VaultStore` 集成测试：增删改查、校验错误、rollover、排序与重编号、ID 前缀解析与歧义、重复 ID、非法文件与冲突副本、外部修改与 `done_at` 规范化、`check` 阈值与 `stale`、标签增删改合并、列表筛选与看板查询、恢复归档、回收站列表 / 恢复（冲突、归档保持、position、过期 rollover）/ 清空、reindex、备注往返与 CRLF |
+| `crates/server/tests/api.rs` | 用 `tower::ServiceExt::oneshot` 测各端点（含 400 / 404 / 409）、排序 / 移动 / 归档、回收站列表 / 恢复 / 冲突 / 清空、标签、check 与静态资源、文件监听同步外部修改 |
+| `crates/cli/tests/cli.rs` | 用 `assert_cmd` 的端到端测试：`vault init`、任务命令的 `--json` 输出结构与退出码、`rm --json` 与 `trash purge` 必须带 `--yes`、回收站命令、标签命令、`check` / `reindex` / 人类可读输出、CLI rollover、`serve --json` 与旧顶层命令被拒绝 |
+| `web/test/*.test.js` | vitest 覆盖 `dates.js`（日号、ISO 周、格式化）、`dnd.js`（拖拽规划与乐观移动）、`markdown.js`（渲染与消毒）、`labels.test.js`（标签校验与 core 规则一致、标签排序与乐观改名/改色/删除变换）、`label-dialog.test.js`（标签管理弹窗新建、重命名合并确认、改色、两步删除、失败回滚与错误提示）、`archive-dialog.test.js`（归档 / 回收站页签、回收站筛选、恢复冲突、无效条目、两步清空确认）、`card.test.js`（卡片双轨色条、优先级与标签渲染） |
 
 ## 七、发布
 

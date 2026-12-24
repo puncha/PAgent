@@ -6,7 +6,7 @@
 
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use chrono::{DateTime, FixedOffset, NaiveDate};
 use rusqlite::{params, Connection, Transaction, TransactionBehavior};
@@ -15,7 +15,8 @@ use crate::config::{sanitize_tasks_dir, vault_identity, Config, DEFAULT_TASKS_DI
 use crate::db::{self, FileRow};
 use crate::error::{AppError, Result};
 use crate::frontmatter::{
-    normalize_notes, render_new_task_markdown, update_task_markdown, TaskMeta,
+    inspect_markdown, normalize_notes, render_new_task_markdown, update_task_markdown, Inspection,
+    TaskMeta,
 };
 use crate::fsutil::{abs_from_rel, atomic_write, file_mtime_ms, rel_from_abs, sha256_hex};
 use crate::index;
@@ -25,7 +26,7 @@ use crate::labels::{
 };
 use crate::model::*;
 use crate::scan::scan_inner;
-use crate::timeutil::{now_secs, parse_time, today, week_end, week_start};
+use crate::timeutil::{now_secs, parse_time, system_time_to_local, today, week_end, week_start};
 use crate::ulid::{new_ulid, normalize_prefix};
 
 pub const LABELS_REL: &str = ".pagent/labels.yaml";
@@ -355,6 +356,39 @@ impl VaultStore {
                 path: task.path,
                 trash_path: trash_rel,
             })
+        })
+    }
+
+    // ------------------------------------------------------------------
+    // Trash
+    // ------------------------------------------------------------------
+
+    /// List files currently stored in `.pagent/trash/`, sorted by name.
+    pub fn trash(&mut self) -> Result<Vec<TrashEntry>> {
+        self.run_tx(false, |paths, _tx, now, _today| {
+            list_trash_locked(paths, now)
+        })
+    }
+
+    /// Restore a trashed task by file name, full trash path, task ID or ID prefix.
+    pub fn restore_trash(&mut self, target: &str) -> Result<Task> {
+        let target = target.to_string();
+        self.run_tx(true, move |paths, tx, now, today| {
+            restore_trash_locked(paths, tx, &target, now, today)
+        })
+    }
+
+    /// Permanently delete every entry in `.pagent/trash/`.
+    pub fn purge_trash(&mut self) -> Result<usize> {
+        self.run_tx(false, |paths, _tx, _now, _today| purge_trash_locked(paths))
+    }
+
+    /// Permanently delete a single trashed file by name or task ID prefix.
+    pub fn purge_trash_entry(&mut self, target: &str) -> Result<()> {
+        let target = target.to_string();
+        self.run_tx(false, move |paths, _tx, _now, _today| {
+            let (_, path) = resolve_trash_entry(paths, &target)?;
+            remove_trash_path(&path)
         })
     }
 
@@ -1138,6 +1172,276 @@ fn filter_tasks(tasks: Vec<Task>, scope: &ListScope, today_date: NaiveDate) -> R
         out.push(task);
     }
     Ok(out)
+}
+
+// ----------------------------------------------------------------------
+// Trash helpers
+// ----------------------------------------------------------------------
+
+fn trash_dir_entries(paths: &VaultPaths) -> Result<Vec<(String, PathBuf)>> {
+    let mut entries = Vec::new();
+    let read = match fs::read_dir(&paths.trash_dir) {
+        Ok(read) => read,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(entries),
+        Err(e) => {
+            return Err(AppError::other(format!(
+                "无法读取回收站 {}：{e}",
+                paths.trash_dir.display()
+            )))
+        }
+    };
+    for item in read {
+        let item = item.map_err(|e| AppError::other(format!("无法读取回收站条目：{e}")))?;
+        let name = item.file_name().to_string_lossy().to_string();
+        entries.push((name, item.path()));
+    }
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(entries)
+}
+
+fn trash_entry_for_file(
+    name: &str,
+    abs: &Path,
+    now: DateTime<FixedOffset>,
+) -> Result<Option<TrashEntry>> {
+    let md = match fs::metadata(abs) {
+        Ok(md) => md,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => {
+            return Err(AppError::other(format!(
+                "无法读取回收站文件信息 {}：{e}",
+                abs.display()
+            )))
+        }
+    };
+    if !md.is_file() {
+        return Ok(None);
+    }
+    let bytes = match fs::read(abs) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => {
+            return Err(AppError::other(format!(
+                "无法读取回收站文件 {}：{e}",
+                abs.display()
+            )))
+        }
+    };
+    let size = md.len();
+    let fallback = system_time_to_local(md.modified().unwrap_or(SystemTime::UNIX_EPOCH));
+    let mut entry = TrashEntry {
+        name: name.to_string(),
+        trash_path: format!(".pagent/trash/{name}"),
+        id: None,
+        title: None,
+        notes: None,
+        date: None,
+        time: None,
+        done: None,
+        priority: None,
+        labels: Vec::new(),
+        archived: None,
+        updated_at: None,
+        size,
+        valid: false,
+        error: None,
+    };
+    let text = match String::from_utf8(bytes) {
+        Ok(text) => text,
+        Err(_) => {
+            entry.error = Some("文件不是有效的 UTF-8".to_string());
+            return Ok(Some(entry));
+        }
+    };
+    match inspect_markdown(&text, fallback, now) {
+        Inspection::Task(parsed) => {
+            let meta = parsed.meta;
+            entry.id = Some(meta.id);
+            entry.title = Some(meta.title);
+            entry.notes = Some(parsed.notes);
+            entry.date = meta.date;
+            entry.time = meta.time;
+            entry.done = Some(meta.done);
+            entry.priority = Some(meta.priority);
+            entry.labels = meta.labels;
+            entry.archived = Some(meta.archived);
+            entry.updated_at = Some(meta.updated_at);
+            entry.valid = true;
+            Ok(Some(entry))
+        }
+        Inspection::Invalid(message) => {
+            entry.error = Some(message);
+            Ok(Some(entry))
+        }
+        Inspection::Note => {
+            entry.error = Some("不是任务文件".to_string());
+            Ok(Some(entry))
+        }
+    }
+}
+
+fn list_trash_locked(paths: &VaultPaths, now: DateTime<FixedOffset>) -> Result<Vec<TrashEntry>> {
+    let mut entries = Vec::new();
+    for (name, abs) in trash_dir_entries(paths)? {
+        if let Some(entry) = trash_entry_for_file(&name, &abs, now)? {
+            entries.push(entry);
+        }
+    }
+    Ok(entries)
+}
+
+/// Resolve a restore/purge target by file name, `.pagent/trash/` path, task ID
+/// or unique ID prefix (at least 4 characters).
+fn resolve_trash_entry(paths: &VaultPaths, target: &str) -> Result<(String, PathBuf)> {
+    let trimmed = target.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::not_found("回收站中找不到：空文件名".to_string()));
+    }
+    let mut normalized = trimmed.replace('\\', "/");
+    while let Some(rest) = normalized.strip_prefix("./") {
+        normalized = rest.to_string();
+    }
+    if let Some(rest) = normalized.strip_prefix(".pagent/trash/") {
+        normalized = rest.to_string();
+    }
+    let normalized = normalized.trim_start_matches('/');
+    let entries = trash_dir_entries(paths)?;
+    if !normalized.is_empty() && !normalized.contains('/') {
+        if let Some((name, path)) = entries.iter().find(|(name, _)| name == normalized) {
+            return Ok((name.clone(), path.clone()));
+        }
+    }
+    if normalized.len() >= 4 {
+        if let Some(prefix) = normalize_prefix(normalized) {
+            let now = now_secs();
+            let mut matches: Vec<(String, PathBuf, String)> = Vec::new();
+            for (name, path) in &entries {
+                if let Some(entry) = trash_entry_for_file(name, path, now)? {
+                    if let Some(id) = entry.id {
+                        if id.starts_with(&prefix) {
+                            matches.push((name.clone(), path.clone(), id));
+                        }
+                    }
+                }
+            }
+            match matches.len() {
+                0 => {}
+                1 => {
+                    let (name, path, _) = matches.remove(0);
+                    return Ok((name, path));
+                }
+                _ => {
+                    let candidates: Vec<String> =
+                        matches.into_iter().map(|(name, _, _)| name).collect();
+                    let message = format!(
+                        "回收站中的 ID 前缀不唯一：{}，候选：{}",
+                        trimmed,
+                        candidates.join(", ")
+                    );
+                    return Err(AppError::conflict(message).with_candidates(candidates));
+                }
+            }
+        }
+    }
+    Err(AppError::not_found(format!("回收站中找不到：{trimmed}")))
+}
+
+fn restore_trash_locked(
+    paths: &VaultPaths,
+    tx: &Transaction<'_>,
+    target: &str,
+    now: DateTime<FixedOffset>,
+    today_date: NaiveDate,
+) -> Result<Task> {
+    let (name, trash_abs) = resolve_trash_entry(paths, target)?;
+    let md = fs::metadata(&trash_abs).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            AppError::not_found(format!("回收站中找不到：{target}"))
+        } else {
+            AppError::other(format!("无法读取回收站文件 {}：{e}", trash_abs.display()))
+        }
+    })?;
+    if !md.is_file() {
+        return Err(AppError::validation(format!(
+            "回收站条目不是任务文件：{name}"
+        )));
+    }
+    let bytes = fs::read(&trash_abs)
+        .map_err(|e| AppError::other(format!("无法读取回收站文件 {}：{e}", trash_abs.display())))?;
+    let text = String::from_utf8(bytes)
+        .map_err(|_| AppError::validation(format!("回收站文件不是有效的 UTF-8（{name}）")))?;
+    let fallback = system_time_to_local(md.modified().unwrap_or(SystemTime::UNIX_EPOCH));
+    let parsed = match inspect_markdown(&text, fallback, now) {
+        Inspection::Task(parsed) => parsed,
+        Inspection::Invalid(message) => {
+            return Err(AppError::validation(format!(
+                "回收站文件不是合法任务（{name}）：{message}"
+            )))
+        }
+        Inspection::Note => {
+            return Err(AppError::validation(format!(
+                "回收站文件不是任务文件：{name}"
+            )))
+        }
+    };
+    let id = parsed.meta.id.clone();
+    if db::load_task_by_id(tx, &id)?.is_some() {
+        return Err(AppError::conflict(format!(
+            "任务 ID 已存在于 vault，无法从回收站恢复：{id}"
+        )));
+    }
+    let month = parsed
+        .meta
+        .date
+        .unwrap_or(today_date)
+        .format("%Y-%m")
+        .to_string();
+    let rel = format!("{}/{}/{}.md", paths.tasks_dir, month, id);
+    let abs = paths.abs_of(&rel);
+    if abs.exists() {
+        return Err(AppError::conflict(format!("任务文件已存在：{rel}")));
+    }
+    let mut task = parsed.meta.to_task(parsed.notes, rel);
+    task.position = db::end_position(tx, task.date, Some(&task.id))?;
+    task.updated_at = now;
+    let meta = task_to_meta(&task, None);
+    let new_text = update_task_markdown(&text, &meta, None, fallback, now)?;
+    atomic_write(&abs, new_text.as_bytes())?;
+    fs::remove_file(&trash_abs)
+        .map_err(|e| AppError::other(format!("无法从回收站移除 {}：{e}", name)))?;
+    record_task_file(paths, tx, &task, new_text.as_bytes())?;
+    db::upsert_task(tx, &task)?;
+    if !task.archived {
+        // Restoring an active task may land on a past date: apply rollover again.
+        rollover_inner(paths, tx, today_date, now)?;
+    }
+    db::load_task_by_id(tx, &id)?.ok_or_else(|| AppError::other("从回收站恢复后任务未出现在索引中"))
+}
+
+fn remove_trash_path(path: &Path) -> Result<()> {
+    let md = fs::symlink_metadata(path).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            AppError::not_found(format!("回收站中找不到：{}", path.display()))
+        } else {
+            AppError::other(format!("无法读取回收站条目 {}：{e}", path.display()))
+        }
+    })?;
+    if md.file_type().is_dir() {
+        fs::remove_dir_all(path)
+    } else {
+        fs::remove_file(path)
+    }
+    .map_err(|e| AppError::other(format!("无法删除回收站文件 {}：{e}", path.display())))
+}
+
+fn purge_trash_locked(paths: &VaultPaths) -> Result<usize> {
+    let entries = trash_dir_entries(paths)?;
+    let mut purged = 0;
+    for (_, path) in entries {
+        remove_trash_path(&path)?;
+        purged += 1;
+    }
+    Ok(purged)
 }
 
 fn labels_yaml_for_write(

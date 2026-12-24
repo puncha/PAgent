@@ -94,6 +94,36 @@ pub struct DeletedTask {
     pub trash_path: String,
 }
 
+/// A file stored in `.pagent/trash/` (not part of the SQLite index).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TrashEntry {
+    /// File name inside `.pagent/trash/` (accepted by restore / purge).
+    pub name: String,
+    /// Vault-relative path (`.pagent/trash/<name>`).
+    pub trash_path: String,
+    /// Parsed task fields; `None` when the file is not a valid task document.
+    pub id: Option<String>,
+    pub title: Option<String>,
+    pub notes: Option<String>,
+    pub date: Option<NaiveDate>,
+    pub time: Option<String>,
+    pub done: Option<bool>,
+    pub priority: Option<u8>,
+    pub labels: Vec<String>,
+    pub archived: Option<bool>,
+    pub updated_at: Option<DateTime<FixedOffset>>,
+    pub size: u64,
+    pub valid: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// Result of emptying the trash.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrashPurgeInfo {
+    pub purged: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CheckIssue {
     pub kind: String,

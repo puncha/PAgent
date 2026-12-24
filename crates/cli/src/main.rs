@@ -1,6 +1,7 @@
 //! PAgent command line interface.
 
 mod task;
+mod trash;
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -13,6 +14,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 use crate::task::TaskCmd;
+use crate::trash::TrashCmd;
 
 #[derive(Parser, Debug)]
 #[command(
@@ -39,6 +41,9 @@ enum Commands {
     /// 任务管理（周视图任务看板）
     #[command(subcommand, arg_required_else_help = true)]
     Task(TaskCmd),
+    /// 回收站（查看 / 恢复 / 清空）
+    #[command(subcommand, arg_required_else_help = true)]
+    Trash(TrashCmd),
     /// vault 相关操作
     #[command(subcommand)]
     Vault(VaultCmd),
@@ -180,6 +185,7 @@ fn run(cli: Cli) -> Result<()> {
     let vault = cli.vault.as_deref();
     match cli.command {
         Commands::Task(cmd) => task::run(cmd, vault, json),
+        Commands::Trash(cmd) => trash::run(cmd, vault, json),
         Commands::Vault(VaultCmd::Init { path, tasks_dir }) => {
             cmd_vault_init(&path, tasks_dir.as_deref(), json)
         }

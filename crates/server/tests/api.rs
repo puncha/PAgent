@@ -1,5 +1,6 @@
 //! HTTP API tests using `tower::ServiceExt::oneshot`.
 
+use std::fs;
 use std::path::PathBuf;
 
 use axum::body::Body;
@@ -640,6 +641,154 @@ async fn check_endpoint_and_static_assets() {
         .unwrap();
     let resp = t.app.clone().oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn trash_endpoints_list_restore_conflict_and_purge() {
+    let t = TestApp::new();
+    let d = today_str();
+    let (status, task) = t
+        .post(
+            "/api/tasks",
+            json!({
+                "title": "回收站任务",
+                "notes": "备注",
+                "date": d,
+                "time": "09:30",
+                "priority": 2,
+                "labels": ["work"]
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{task}");
+    let id = task["id"].as_str().unwrap().to_string();
+    let path = task["path"].as_str().unwrap().to_string();
+
+    let (status, body) = t.delete(&format!("/api/tasks/{id}")).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let (status, list) = t.get("/api/trash").await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    let entries = list["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 1, "{list}");
+    assert_eq!(entries[0]["id"], id);
+    assert_eq!(entries[0]["title"], "回收站任务");
+    assert_eq!(entries[0]["notes"], "备注");
+    assert_eq!(entries[0]["priority"], 2);
+    assert_eq!(entries[0]["labels"], json!(["work"]));
+    assert_eq!(entries[0]["valid"], true);
+    assert_eq!(
+        entries[0]["trash_path"],
+        format!(".pagent/trash/{}", entries[0]["name"].as_str().unwrap())
+    );
+    let name = entries[0]["name"].as_str().unwrap().to_string();
+
+    // Restoring when the task ID already exists in the vault is a conflict.
+    fs::write(
+        t.vault.join(&path),
+        fs::read(t.vault.join(".pagent/trash").join(&name)).unwrap(),
+    )
+    .unwrap();
+    let (status, err) = t
+        .post(&format!("/api/trash/{name}/restore"), json!({}))
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{err}");
+    assert!(err["error"].is_string());
+    fs::remove_file(t.vault.join(&path)).unwrap();
+
+    // Restore by trash file name: task returns to the board with its fields and
+    // a fresh position at the end of its date column.
+    let (status, restored) = t
+        .post(&format!("/api/trash/{name}/restore"), json!({}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{restored}");
+    assert_eq!(restored["id"], id);
+    assert_eq!(restored["title"], "回收站任务");
+    assert_eq!(restored["notes"], "备注");
+    assert_eq!(restored["priority"], 2);
+    assert_eq!(restored["time"], "09:30");
+    assert_eq!(restored["labels"], json!(["work"]));
+    assert!(restored["position"].is_number());
+    let (_, list) = t.get("/api/trash").await;
+    assert!(list["entries"].as_array().unwrap().is_empty());
+    let (_, board) = t.get(&format!("/api/tasks?from={d}&to={d}")).await;
+    assert!(board["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|x| x["id"] == id.as_str()));
+
+    // Archived state is preserved when restoring from trash; body endpoint
+    // accepts `{name}` / `{id}`.
+    let (_, archived_task) = t
+        .post("/api/tasks", json!({"title": "归档后删除", "date": d}))
+        .await;
+    let archived_id = archived_task["id"].as_str().unwrap().to_string();
+    let (status, _) = t
+        .patch(
+            &format!("/api/tasks/{archived_id}"),
+            json!({"archived": true}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = t.delete(&format!("/api/tasks/{archived_id}")).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, list) = t.get("/api/trash").await;
+    let archived_entry = &list["entries"][0];
+    assert_eq!(archived_entry["id"], archived_id);
+    assert_eq!(archived_entry["archived"], true);
+    let (status, restored_archived) = t
+        .post("/api/trash/restore", json!({"id": archived_id}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{restored_archived}");
+    assert_eq!(restored_archived["id"], archived_id);
+    assert_eq!(restored_archived["archived"], true);
+
+    // Invalid trash files are listed as invalid and rejected on restore (400).
+    fs::write(t.vault.join(".pagent/trash/plain.md"), "普通笔记\n").unwrap();
+    let (_, list) = t.get("/api/trash").await;
+    let plain = list["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["name"] == "plain.md")
+        .unwrap();
+    assert_eq!(plain["valid"], false);
+    assert!(plain["error"].is_string());
+    let (status, err) = t.post("/api/trash/plain.md/restore", json!({})).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{err}");
+    assert!(err["error"].is_string());
+    let (status, err) = t
+        .post("/api/trash/restore", json!({"name": "missing.md"}))
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{err}");
+    let (status, _) = t.post("/api/trash/restore", json!({"bogus": "x"})).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // Purge-empty through POST returns the count; DELETE on one entry removes it.
+    let (status, purged) = t.post("/api/trash/purge", json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{purged}");
+    assert_eq!(purged["purged"], 1);
+    let (_, list) = t.get("/api/trash").await;
+    assert!(list["entries"].as_array().unwrap().is_empty());
+
+    for title in ["垃圾一", "垃圾二"] {
+        let (_, garbage) = t
+            .post("/api/tasks", json!({"title": title, "date": d}))
+            .await;
+        let garbage_id = garbage["id"].as_str().unwrap();
+        let (status, _) = t.delete(&format!("/api/tasks/{garbage_id}")).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+    }
+    let (_, list) = t.get("/api/trash").await;
+    let first = list["entries"][0]["name"].as_str().unwrap().to_string();
+    let (status, _) = t.delete(&format!("/api/trash/{first}")).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, list) = t.get("/api/trash").await;
+    assert_eq!(list["entries"].as_array().unwrap().len(), 1);
+    let (status, body) = t.delete("/api/trash").await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let (_, list) = t.get("/api/trash").await;
+    assert!(list["entries"].as_array().unwrap().is_empty());
 }
 
 #[tokio::test]

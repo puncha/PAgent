@@ -18,9 +18,9 @@
 - 卡片：左侧双轨色条（外轨为优先级色、无优先级为中性色；内轨为标签色，多标签分段）、标题、时间、优先级标记（`!` / `!!` / `!!!`）、完成勾选框；已完成显示删除线并淡化。
 - 单击卡片打开编辑弹窗（全部字段、归档、删除；备注以消毒后的 Markdown 渲染，可切换到编辑）；双击空白日格或点击格内 `+` 按钮可快捷新建。
 - 拖拽：日期之间、日期与 Inbox 之间、同列内排序；乐观更新，请求失败自动回滚并重新拉取，同时弹出错误 toast。
-- 通知反馈：界面已直接显示结果的操作（Inbox 快速添加、勾选完成、拖拽移动）成功时不弹提示；弹窗保存 / 创建 / 归档 / 删除、归档弹窗恢复 / 永久删除、标签管理弹窗新建 / 重命名 / 改色 / 删除、复制任务 ID 等结果不明显或弹窗关闭后看不到结果的操作会弹成功 toast；失败必定提示（看板操作用错误 toast，弹窗内失败显示在弹窗的错误区域或状态栏，后台静默同步连续失败只提示一次）。toast 最多同时保留 5 条，错误停留更久（约 5.2 秒，其他约 3.2 秒），可点击关闭。
+- 通知反馈：界面已直接显示结果的操作（Inbox 快速添加、勾选完成、拖拽移动）成功时不弹提示；弹窗保存 / 创建 / 归档 / 删除、归档弹窗恢复 / 永久删除、回收站恢复 / 清空、标签管理弹窗新建 / 重命名 / 改色 / 删除、复制任务 ID 等结果不明显或弹窗关闭后看不到结果的操作会弹成功 toast；失败必定提示（看板操作用错误 toast，弹窗内失败显示在弹窗的错误区域或状态栏，后台静默同步连续失败只提示一次）。toast 最多同时保留 5 条，错误停留更久（约 5.2 秒，其他约 3.2 秒），可点击关闭。
 - 窗口重新获得焦点和每 30 秒定时重新拉取，并重新计算"今天"（跨午夜后高亮仍然正确）。
-- 归档弹窗：按标题与备注搜索、恢复、两步确认删除（文件移入回收站）。
+- 归档弹窗：顶部有“归档 / 回收站”两个页签。归档页按标题与备注搜索、恢复、两步确认删除（文件移入 `.pagent/trash/`）；回收站页列出 `.pagent/trash/` 下的文件（无效文件会标记并禁用恢复），支持按标题 / 备注 / 文件名本地筛选、恢复，以及两步确认“清空回收站”（4 秒内再次点击确认，否则自动撤销；永久删除全部回收站条目）。恢复任务时若任务 ID 或目标路径已存在会显示冲突错误并保留原条目；归档任务恢复后仍保持归档，普通任务恢复到目标日期列末尾并在过期时再次 rollover。
 - 标签管理弹窗：点击顶栏"管理标签"或按 `l` 打开；列出全部标签及其颜色与引用任务数（含已归档任务；未被任务引用的显示"未使用"），支持新建、改色、行内重命名（目标标签已存在时需确认合并，任务改挂目标标签，颜色以目标标签为准）与两步确认删除（首次点击显示受影响任务数警告，4 秒内再次点击确认；会改写所有引用该标签的任务文件（含已归档）并从 `.pagent/labels.yaml` 移除，不可撤销）。操作采用乐观更新，失败回滚并在弹窗内显示错误；新建 / 重命名 / 改色 / 删除成功弹成功 toast，删除失败同时弹错误 toast；请求进行中锁定弹窗操作。重命名或删除标签会同步更新当前标签筛选。
 - 快捷键：`n` 新建，`t` 回到今天，`d` 切换密度，`l` 打开标签管理，`/` 打开归档并聚焦搜索框（Esc 关闭弹窗；标签行内重命名时 Esc 先取消编辑或合并确认）。
 - 视觉风格"编辑部 / 纸质日程本"：暖米色纸张底色、衬线标题（Fraunces，中文回退宋体）加无衬线正文（Hanken Grotesk，中文回退苹方 / 微软雅黑）、细微纸张噪点、硬阴影按钮、陶土红强调色 `#d9482b`，Inbox 为便签黄；跟随系统明暗模式（深色为暖棕黑底 + 橙色强调）。
@@ -28,7 +28,8 @@
 **CLI**
 
 - 按模块组织：系统命令为 `vault init` / `reindex` / `serve`；任务管理在 `pagent task ...` 下：
-  `pagent task add / ls / show / update / done / reopen / archive / restore / rm / check / labels`。
+  `pagent task add / ls / show / update / done / reopen / archive / restore / rm / check / labels`；
+  回收站在 `pagent trash ...` 下：`pagent trash list / restore / purge`。
 - 全局 `--vault <PATH>` 指定 Obsidian vault 根目录（任务写入其下的 `Tasks/` 子目录）；`--json` 输出结构化 JSON（错误也以 JSON 写到 stderr）。
 - ID 支持唯一前缀（至少 4 位，不区分大小写）。
 
@@ -40,6 +41,7 @@
 - 标签颜色由标签名 FNV-1a 哈希映射到 16 色调色板，可在 `.pagent/labels.yaml` 中覆盖。
 - 严格的 frontmatter 校验：不合法的任务文件被隔离并报告，不影响其他任务；重复 ID 按路径字典序取最小者，其余报告为冲突。
 - 外部修改：`sync(false)` 先按 mtime + size 快速判断，变化时用 SHA-256 确认；文件监听另有 60 秒全量哈希对账（监听不可用时退化为独立 60 秒轮询线程）。仅对重复 ID 裁决出的正本写回规范化的 `done` / `done_at`，非正本副本保持不动。
+- 回收站：`task rm` / 弹窗删除把任务文件移入 `.pagent/trash/`（重名时加毫秒时间戳前缀），不保留 SQLite 行；回收站文件本身是 Markdown 任务文件，列表直接解析目录内容，因此删除索引或 `reindex` 后仍可查看 / 恢复。恢复按文件名、`.pagent/trash/` 相对路径、任务 ID 或至少 4 位唯一前缀定位；任务 ID 或目标路径已存在时报 `conflict`；保留 `archived`、`done`、标签等原字段并更新 `updated_at`，`position` 重新取目标日期列末尾（`date` 为空时取 Inbox）；未归档且已过期的任务恢复后再次 rollover。清空永久删除 `.pagent/trash/` 下全部条目（含无效文件与子目录）；CLI 必须显式提供 `--yes`，Web 弹窗需两步确认。
 
 ## 快速开始
 
@@ -73,6 +75,9 @@
    pagent task archive 01J...
    pagent task restore 01J...
    pagent task check
+   pagent trash list
+   pagent trash restore 01J...              # 也接受回收站文件名或 .pagent/trash/ 路径
+   pagent trash purge --yes                 # 永久清空回收站
    ```
 
 ### 本机数据位置
@@ -105,6 +110,7 @@ tasks_dir = "Tasks"
 | 命令 | 说明 |
 |---|---|
 | `pagent task <子命令>` | 任务管理模块（见下表） |
+| `pagent trash <子命令>` | 回收站模块：查看 / 恢复 / 清空 `.pagent/trash/`（见下表） |
 | `pagent vault init <PATH> [--tasks-dir <DIR>]` | 初始化 vault 与用户配置（`<PATH>` 为 Obsidian vault 根目录；任务子目录默认为 `Tasks`，相对 vault 根目录且不能包含以 `.` 开头的路径段） |
 | `pagent reindex` | 丢弃并重建本机索引缓存（vault 级，不属于任务模块） |
 | `pagent serve [--port <PORT>] [--host <HOST>] [--open]` | 启动本地 Web 服务（默认 `127.0.0.1:7700`）；`--json` 就绪后在 stdout 打印一行 `{"url":"..."}` |
@@ -126,6 +132,16 @@ tasks_dir = "Tasks"
 | `pagent task labels rename <OLD> <NEW> [--color <#rrggbb>]` | 重命名标签并同步更新所有任务文件 |
 | `pagent task labels set-color <NAME> <COLOR>` | 修改标签颜色 |
 | `pagent task labels remove <NAME>` | 从所有任务文件和 `labels.yaml` 中删除标签 |
+
+### 回收站模块：`pagent trash ...`
+
+| 命令 | 说明 |
+|---|---|
+| `pagent trash list` | 列出 `.pagent/trash/` 下的文件（按文件名排序，无效文件也列出并标记）。`--json` 输出 `TrashEntry` 数组 |
+| `pagent trash restore <TARGET>` | 恢复回收站任务并输出任务对象（`--json` 同样为任务对象）。`<TARGET>` 可为回收站文件名、`.pagent/trash/` 相对路径（也接受 `.pagent/trash/<name>` 与 `./` 前缀）、任务 ID 或至少 4 位唯一前缀；目标不存在报 `not_found`，不是合法任务报 `validation`，ID 目标路径已存在报 `conflict` |
+| `pagent trash purge --yes` | 永久删除 `.pagent/trash/` 下全部条目；任何模式都必须带 `--yes` 显式确认，否则报 validation 错误且不改动回收站。`--json` 输出 `{"purged": N}` |
+
+`trash list --json` 的条目字段：`name`（`.pagent/trash/` 内文件名）、`trash_path`（`.pagent/trash/<name>`）、`id`、`title`、`notes`、`date`、`time`、`done`、`priority`、`labels`、`archived`、`updated_at`、`size`、`valid`；无效文件为 `valid: false` 且带 `error`，无法解析的任务字段为 `null`、`labels` 为 `[]`。
 
 **退出码**：`0` 成功；`2` `not_found`；`3` `validation`；`4` `conflict`；`1` 其他错误。
 
@@ -167,6 +183,7 @@ position: 1
 - 程序采用基于行的 frontmatter 编辑器：未改动的键、未知键、注释、键顺序和正文都保持原始文本；写入通过 `.pagent-tmp-*` 临时文件加替换完成。
 - vault 内带 `id` 和合法 frontmatter 的 Markdown 都会被识别（扫描跳过以 `.` 开头的文件与目录）；在 Obsidian 里可以浏览和编辑已有任务，但新建的笔记没有 `id`，不会被导入（不支持在 Obsidian 里新建任务）。
 - 新建任务的文件路径由创建时的日期决定（`YYYY-MM` 目录），之后修改日期不会移动文件。
+- 删除只是把任务文件原样移入 `.pagent/trash/`；回收站文件仍是同一 frontmatter 格式。恢复时写回 `<tasks_dir>/YYYY-MM/<ULID>.md`（按任务 `date` 的月份，`date` 为空时取当月），并在 frontmatter 中更新 `position` 与 `updated`，正文与未知键保持原样。
 
 ## HTTP API
 
@@ -179,6 +196,12 @@ position: 1
 | `PATCH /api/tasks/{id}` | 修改任务，返回 `200` 与任务对象。字段区分三态：省略 = 不改，`null` = 清空（`date: null` 移入 Inbox，`time: null` 清空时间，`labels: null` 清空标签），有值 = 设置；支持 `title`、`notes`、`date`、`time`、`priority`、`labels`（别名 `tags`）、`done`、`archived`、`before_id` / `after_id`（同时给出时要求相邻）。未知字段报 `400` |
 | `DELETE /api/tasks/{id}` | 永久删除（文件移入 `.pagent/trash/`），返回 `204` |
 | `GET /api/archive?q=关键词` | 返回 `{tasks}`：已归档任务，`q` 同时匹配标题与备注 |
+| `GET /api/trash` | 返回 `{entries}`：`.pagent/trash/` 中文件（按 `name` 排序），每项字段同 `trash list --json`（见「回收站模块」）；无效文件 `valid: false` 且带 `error` |
+| `POST /api/trash/{name}/restore` | 按回收站文件名恢复任务，返回 `200` 与任务对象；ID 或目标路径已存在返回 `409`，无效文件返回 `400`，不存在返回 `404` |
+| `POST /api/trash/restore`（或 `POST /api/trash`） | 请求体 `{name}`（也接受 `file_name`、`id`、`trash_path`）恢复任务，响应与错误同上；未知字段 / 空值返回 `400` |
+| `DELETE /api/trash/{name}` | 按回收站文件名（也接受路径或任务 ID 前缀）永久删除单个条目（含目录），返回 `204` |
+| `DELETE /api/trash` | 永久清空 `.pagent/trash/` 下全部条目，返回 `204` |
+| `POST /api/trash/purge` | 永久清空回收站，返回 `200` 与 `{"purged": N}` |
 | `GET /api/check` | 返回 `{issues}` 规则检查结果 |
 | `GET /api/labels` | 返回 `{labels}`，每项为 `{name, color, task_count}`；`task_count` 是引用该标签的任务数（含已归档任务，未使用为 0） |
 | `POST /api/labels` | 新建标签，请求体 `{name, color?}`，返回 `201` 与 `{name, color, task_count}`（新建时 `task_count` 为 0；重名返回 `409`） |

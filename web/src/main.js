@@ -871,6 +871,17 @@ function openArchive() {
       toast(`已永久删除：${task.title}`, 'success');
       await refreshAll({ silent: true });
     },
+    onTrashRestored: async (task) => {
+      toast(`已从回收站恢复：${task.title}`, 'success');
+      await refreshAll({ silent: true });
+      if (task.date && !task.archived) revealDate(task.date);
+    },
+    onTrashPurged: async (count) => {
+      toast(
+        count > 0 ? `已清空回收站（${count} 个文件）` : '回收站已经是空的',
+        'success',
+      );
+    },
   });
 }
 

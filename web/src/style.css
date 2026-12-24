@@ -2228,6 +2228,80 @@ body.modal-open {
 
 /* --- Archive -------------------------------------------------------------- */
 
+.archive-tabs {
+  flex: none;
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  padding: 0 20px;
+  background: var(--surface);
+  border-bottom: 1.5px solid var(--rule);
+}
+
+.archive-tab {
+  appearance: none;
+  padding: 7px 12px 6px;
+  font-family: inherit;
+  font-size: 0.84rem;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--ink-3);
+  background: transparent;
+  border: none;
+  border-bottom: 3px solid transparent;
+  border-radius: 4px 4px 0 0;
+  cursor: pointer;
+  transition: color 0.12s ease, background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.archive-tab:hover {
+  color: var(--ink);
+  background: var(--surface-2);
+}
+
+.archive-tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.archive-tab.active {
+  color: var(--ink);
+  border-bottom-color: var(--accent);
+}
+
+.archive-trash-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 9px 20px;
+  background: var(--surface-2);
+  border-bottom: 1.5px solid var(--rule);
+}
+
+.archive-trash-bar[hidden] {
+  display: none;
+}
+
+.archive-trash-hint {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 0.76rem;
+  line-height: 1.45;
+  color: var(--ink-3);
+}
+
+.archive-purge-btn {
+  flex: none;
+}
+
+.archive-item.is-invalid {
+  border-style: dashed;
+  opacity: 0.86;
+}
+
 .archive-search {
   flex: none;
   display: flex;
@@ -2679,6 +2753,14 @@ body.modal-open {
 
   .dialog-foot {
     padding: 10px 14px 12px;
+  }
+
+  .archive-tabs {
+    padding: 0 14px;
+  }
+
+  .archive-trash-bar {
+    padding: 8px 14px;
   }
 
   .archive-search {

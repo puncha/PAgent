@@ -996,7 +996,7 @@ fn cli_groups_task_commands_under_task_subcommand() {
     let top_cmds = listed_subcommands(&top_help);
     assert_eq!(
         top_cmds,
-        vec!["task", "vault", "reindex", "serve"],
+        vec!["task", "trash", "vault", "reindex", "serve"],
         "{top_help}"
     );
     assert!(top_help.contains("个人助理"), "{top_help}");
@@ -1051,6 +1051,137 @@ fn cli_groups_task_commands_under_task_subcommand() {
     // Vault init points users at the new command path.
     let init_text = env.ok_text(&["vault", "init", env.vault.to_str().unwrap()]);
     assert!(init_text.contains("pagent task add"), "{init_text}");
+
+    // Trash commands live under `pagent trash`.
+    let trash_help = env.ok_text(&["trash", "--help"]);
+    assert_eq!(
+        listed_subcommands(&trash_help),
+        vec!["list", "restore", "purge"],
+        "{trash_help}"
+    );
+    let out = env.run(&["trash"]);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    let combined = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(combined.contains("trash [OPTIONS] <COMMAND>"), "{combined}");
+}
+
+#[test]
+fn trash_list_restore_and_purge_json_human() {
+    let env = Env::new();
+    env.init();
+    let first = env.ok_json(&[
+        "task",
+        "add",
+        "回收任务一",
+        "--date",
+        &today_str(),
+        "--time",
+        "09:30",
+        "--priority",
+        "2",
+        "--label",
+        "work",
+        "--notes",
+        "备注一",
+    ]);
+    let first_id = first["id"].as_str().unwrap().to_string();
+    let second = env.ok_json(&["task", "add", "回收任务二"]);
+    let second_id = second["id"].as_str().unwrap().to_string();
+
+    assert!(env
+        .ok_json(&["trash", "list"])
+        .as_array()
+        .unwrap()
+        .is_empty());
+    assert!(env.ok_text(&["trash", "list"]).contains("空的"));
+
+    for id in [&first_id, &second_id] {
+        let out = env.run(&["task", "rm", id, "--yes", "--json"]);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let listed = env.ok_json(&["trash", "list"]);
+    let entries = listed.as_array().unwrap();
+    assert_eq!(entries.len(), 2, "{listed}");
+    let first_entry = entries
+        .iter()
+        .find(|e| e["id"] == first_id.as_str())
+        .unwrap();
+    assert_eq!(first_entry["title"], "回收任务一");
+    assert_eq!(first_entry["notes"], "备注一");
+    assert_eq!(first_entry["priority"], 2);
+    assert_eq!(first_entry["labels"], json!(["work"]));
+    assert_eq!(first_entry["time"], "09:30");
+    assert_eq!(first_entry["valid"], true);
+    assert_eq!(first_entry["archived"], false);
+    assert!(first_entry["trash_path"]
+        .as_str()
+        .unwrap()
+        .starts_with(".pagent/trash/"));
+    let first_name = first_entry["name"].as_str().unwrap().to_string();
+
+    let human = env.ok_text(&["trash", "list"]);
+    assert!(
+        human.contains("回收任务一") && human.contains("回收任务二"),
+        "{human}"
+    );
+    assert!(human.contains("2 个文件"), "{human}");
+
+    // Restore by trash file name in human mode, then by ID prefix in JSON mode.
+    let human_restore = env.ok_text(&["trash", "restore", &first_name]);
+    assert!(human_restore.contains("已恢复") && human_restore.contains("回收任务一"));
+    let restored = env.ok_json(&["trash", "restore", &second_id[..8]]);
+    assert_eq!(restored["id"], second_id);
+    assert_eq!(restored["title"], "回收任务二");
+    assert_eq!(
+        env.ok_json(&["task", "show", restored["id"].as_str().unwrap()])["id"],
+        restored["id"]
+    );
+    assert!(env.vault.join(first["path"].as_str().unwrap()).is_file());
+    assert!(env
+        .ok_json(&["trash", "list"])
+        .as_array()
+        .unwrap()
+        .is_empty());
+
+    // Purge --json requires --yes and leaves the trash untouched on failure.
+    let out = env.run(&["task", "rm", &second_id, "--yes", "--json"]);
+    assert!(out.status.success());
+    let (code, err) = env.fail_json(&["trash", "purge"]);
+    assert_eq!(code, 3, "{err}");
+    assert_eq!(err["error"]["kind"], "validation");
+    assert!(err["error"]["message"].as_str().unwrap().contains("--yes"));
+    assert_eq!(env.ok_json(&["trash", "list"]).as_array().unwrap().len(), 1);
+
+    let out = env.run(&["trash", "purge", "--yes", "--json"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let purged: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(purged, json!({"purged": 1}));
+    assert!(env
+        .ok_json(&["trash", "list"])
+        .as_array()
+        .unwrap()
+        .is_empty());
+
+    // Missing target is not_found (2); human purge also requires --yes.
+    let (code, err) = env.fail_json(&["trash", "restore", "missing.md"]);
+    assert_eq!(code, 2, "{err}");
+    assert_eq!(err["error"]["kind"], "not_found");
+    let out = env.run(&["trash", "purge"]);
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("--yes"));
+    assert!(env.ok_text(&["trash", "purge", "--yes"]).contains("空的"));
 }
 
 #[test]

@@ -8,12 +8,13 @@ use std::time::Duration;
 use axum::extract::{Path as AxumPath, Query, State};
 use axum::http::{header, HeaderValue, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, patch};
+use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use chrono::NaiveDate;
 use pagent_core::labels::{normalize_color, normalize_label};
 use pagent_core::model::{
-    BoardTasks, CheckReport, LabelInfo, NewTask, ReindexInfo, Task, TaskChanges,
+    BoardTasks, CheckReport, LabelInfo, NewTask, ReindexInfo, Task, TaskChanges, TrashEntry,
+    TrashPurgeInfo,
 };
 use pagent_core::timeutil::parse_date;
 use pagent_core::{AppError, Config, ErrorKind, Result, VaultStore, LOCK_TIMEOUT};
@@ -136,6 +137,17 @@ pub fn router(state: AppState) -> Router {
         .route("/api/tasks/{id}", patch(patch_task).delete(delete_task))
         .route("/api/archive", get(get_archive))
         .route("/api/check", get(get_check))
+        .route(
+            "/api/trash",
+            get(get_trash).delete(purge_trash).post(restore_trash_body),
+        )
+        .route("/api/trash/restore", post(restore_trash_body))
+        .route("/api/trash/purge", post(purge_trash_post))
+        .route(
+            "/api/trash/{name}",
+            axum::routing::delete(purge_trash_entry),
+        )
+        .route("/api/trash/{name}/restore", post(restore_trash_path))
         .route("/api/labels", get(get_labels).post(create_label))
         .route(
             "/api/labels/{*name}",
@@ -195,6 +207,11 @@ struct TasksList<T> {
 #[derive(Debug, Serialize)]
 struct LabelsList {
     labels: Vec<LabelInfo>,
+}
+
+#[derive(Debug, Serialize)]
+struct TrashList {
+    entries: Vec<TrashEntry>,
 }
 
 fn parse_query_date(raw: Option<&str>, field: &str) -> ApiResult<Option<NaiveDate>> {
@@ -371,6 +388,80 @@ async fn get_archive(
 async fn get_check(State(state): State<AppState>) -> ApiResult<Json<CheckReport>> {
     let mut store = state.store()?;
     Ok(Json(store.check()?))
+}
+
+// ---------------------------------------------------------------------
+// Trash handlers
+// ---------------------------------------------------------------------
+
+async fn get_trash(State(state): State<AppState>) -> ApiResult<Json<TrashList>> {
+    let mut store = state.store()?;
+    Ok(Json(TrashList {
+        entries: store.trash()?,
+    }))
+}
+
+fn parse_trash_restore_body(value: Value) -> ApiResult<String> {
+    let Value::Object(map) = value else {
+        return Err(bad_request("恢复请求体必须是 JSON 对象"));
+    };
+    let mut target: Option<String> = None;
+    for (key, value) in map {
+        match key.as_str() {
+            "name" | "file_name" | "id" | "trash_path" => match value {
+                Value::String(s) if !s.trim().is_empty() => {
+                    if target.is_none() {
+                        target = Some(s);
+                    }
+                }
+                _ => return Err(bad_request(format!("{key} 必须是非空字符串"))),
+            },
+            other => return Err(bad_request(format!("未知字段：{other}"))),
+        }
+    }
+    target.ok_or_else(|| bad_request("需要提供回收站文件名或任务 ID（name）"))
+}
+
+async fn restore_trash_path(
+    State(state): State<AppState>,
+    name: std::result::Result<AxumPath<String>, axum::extract::rejection::PathRejection>,
+) -> ApiResult<Json<Task>> {
+    let AxumPath(name) = name.map_err(path_rejection_error)?;
+    let mut store = state.store()?;
+    Ok(Json(store.restore_trash(&name)?))
+}
+
+async fn restore_trash_body(
+    State(state): State<AppState>,
+    body: std::result::Result<Json<Value>, axum::extract::rejection::JsonRejection>,
+) -> ApiResult<Json<Task>> {
+    let Json(value) = body.map_err(json_rejection_error)?;
+    let target = parse_trash_restore_body(value)?;
+    let mut store = state.store()?;
+    Ok(Json(store.restore_trash(&target)?))
+}
+
+async fn purge_trash(State(state): State<AppState>) -> ApiResult<StatusCode> {
+    let mut store = state.store()?;
+    store.purge_trash()?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn purge_trash_post(State(state): State<AppState>) -> ApiResult<Json<TrashPurgeInfo>> {
+    let mut store = state.store()?;
+    Ok(Json(TrashPurgeInfo {
+        purged: store.purge_trash()?,
+    }))
+}
+
+async fn purge_trash_entry(
+    State(state): State<AppState>,
+    name: std::result::Result<AxumPath<String>, axum::extract::rejection::PathRejection>,
+) -> ApiResult<StatusCode> {
+    let AxumPath(name) = name.map_err(path_rejection_error)?;
+    let mut store = state.store()?;
+    store.purge_trash_entry(&name)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 // ---------------------------------------------------------------------

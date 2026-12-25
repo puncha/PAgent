@@ -4,7 +4,7 @@
 
 - **一个二进制**：Rust 编写，Web 前端（Vite 产物）通过 rust-embed 内嵌在二进制里，无需安装数据库或运行时。
 - **vault 是唯一事实来源**：`--vault <PATH>` 指向 Obsidian vault 根目录，任务文件写入其下的 `Tasks/` 子目录。SQLite 只是本机索引缓存，可随时删除重建；程序只写任务文件（含 vault 内带 `id` 的任务 Markdown，用于同步 `done_at` 与过期 rollover）和 `.pagent/` 目录，不动普通笔记。
-- **确定性**：所有行为由规则决定，不依赖外部服务、账号或网络。
+- **确定性**：任务读写与 Web 服务不依赖外部服务、账号或网络；只有显式运行 `pagent update` 时才会访问网络检查并下载更新。
 
 ## 功能一览
 
@@ -28,9 +28,10 @@
 
 **CLI**
 
-- 按模块组织：系统命令为 `vault init` / `reindex` / `serve`；任务管理在 `pagent task ...` 下：
+- 按模块组织：系统命令为 `vault init` / `reindex` / `serve` / `update`；任务管理在 `pagent task ...` 下：
   `pagent task add / ls / show / update / done / reopen / archive / restore / rm / check / labels`；
   回收站在 `pagent trash ...` 下：`pagent trash list / restore / purge`。
+- 自更新：`pagent update --check` 检查新版本，`pagent update`（非交互或 `--json` 时需加 `--yes`）从 GitHub Releases 下载当前平台压缩包、校验 SHA-256 后替换当前可执行文件；更新完成后需重启正在运行的 `pagent serve`。
 - 全局 `--vault <PATH>` 指定 Obsidian vault 根目录（任务写入其下的 `Tasks/` 子目录）；`--json` 输出结构化 JSON（错误也以 JSON 写到 stderr）。
 - ID 支持唯一前缀（至少 4 位，不区分大小写）。
 
@@ -46,8 +47,8 @@
 
 ## 快速开始
 
-1. 从 Release 下载 `pagent.exe`（Windows x64）或 `pagent`（macOS arm64），放进 `PATH`。
-   Release 由 GitHub Actions 在推送 `v<版本号>` tag 后构建并发布。
+1. 从 Release 下载 `pagent.exe`（Windows x64）或 `pagent`（macOS arm64），放进 `PATH`（需要当前用户对该目录有写权限，`pagent update` 才能替换自身）。
+   Release 由 GitHub Actions 在推送 `v<版本号>` tag 后构建并发布；之后可用 `pagent update --check` 检查、`pagent update` 升级。
 2. 初始化 vault（`<PATH>` 是 Obsidian vault 根目录，目录不存在会自动创建；也可以指向已有的 Obsidian vault）：
 
    ```powershell
@@ -79,6 +80,8 @@
    pagent trash list
    pagent trash restore 01J...              # 也接受回收站文件名或 .pagent/trash/ 路径
    pagent trash purge --yes                 # 永久清空回收站
+   pagent update --check                    # 检查是否有新版本
+   pagent update                            # 交互确认后安装更新（非交互 / --json 需 --yes）
    ```
 
 ### 本机数据位置
@@ -88,6 +91,7 @@
 | Obsidian vault 根目录（`--vault` / 配置 `vault`） | 任意目录 | 同左 |
 | 配置 `config.toml` | `%APPDATA%\pagent\config.toml` | `~/Library/Application Support/pagent/config.toml` |
 | 索引缓存 `index.db`、`write.lock` | `%LOCALAPPDATA%\pagent\vaults\<id>\` | `~/Library/Caches/pagent/vaults/<id>/` |
+| 更新暂存（`updates/`） | `%LOCALAPPDATA%\pagent\updates\` | `~/Library/Caches/pagent/updates/` |
 | vault 内程序目录 | `<vault>\.pagent\`（`labels.yaml`、`trash/`） | 同左 |
 | 任务文件 | `<vault>\<tasks_dir>\YYYY-MM\<ULID>.md`（默认 `Tasks`） | 同左 |
 | Obsidian Bases | `<vault>\<tasks_dir>\Tasks.base` | 同左 |
@@ -115,6 +119,38 @@ tasks_dir = "Tasks"
 | `pagent vault init <PATH> [--tasks-dir <DIR>]` | 初始化 vault 与用户配置（`<PATH>` 为 Obsidian vault 根目录；任务子目录默认为 `Tasks`，相对 vault 根目录且不能包含以 `.` 开头的路径段） |
 | `pagent reindex` | 丢弃并重建本机索引缓存（vault 级，不属于任务模块） |
 | `pagent serve [--port <PORT>] [--host <HOST>] [--open]` | 启动本地 Web 服务（默认 `127.0.0.1:7700`）；`--json` 就绪后在 stdout 打印一行 `{"url":"..."}` |
+| `pagent update [--check] [--yes]` | 检查并安装 PAgent 更新（唯一会访问网络的命令）；`--check` 只检查不下载，安装需交互确认或 `--yes` |
+
+### 更新模块：`pagent update ...`
+
+- `pagent update --check`：读取更新清单并比较版本（语义化版本），报告是否有新版本；不下载、不修改任何文件。无论是否有新版本都返回退出码 `0`。
+- `pagent update`：有新版本时下载当前平台压缩包，校验大小与 SHA-256 后再替换当前可执行文件。交互终端会询问 `[y/N]`；`--json` 模式或标准输入不是终端时必须显式提供 `--yes`，否则报 `validation`（退出码 3）且不下载。
+- 默认更新清单地址为 `https://github.com/puncha/PAgent/releases/latest/download/latest.json`；可用环境变量 `PAGENT_UPDATE_MANIFEST_URL` 指向镜像或本地测试 HTTP 服务（仅当清单地址是 `http://` 时才允许其中的 `http://` 资产地址，默认要求 HTTPS）。
+- TLS 根证书从操作系统信任库加载（而不是只用内置根证书），因此会信任本机安装的根证书，例如 Watt Toolkit / SteamTools 等通过 `hosts` + 本地 `443` 端口加速 GitHub 时使用的本地证书。当前不读取系统代理或 `HTTPS_PROXY`。
+- 更新清单格式（由 Release 工作流生成并随 Release 发布）：
+
+  ```json
+  {
+    "version": "0.4.0",
+    "notes_url": "https://github.com/puncha/PAgent/releases/tag/v0.4.0",
+    "assets": {
+      "windows-x64": {
+        "url": "https://github.com/puncha/PAgent/releases/download/v0.4.0/pagent-v0.4.0-windows-x64.zip",
+        "sha256": "64 位小写十六进制 SHA-256",
+        "size": 1234567
+      },
+      "macos-arm64": { "url": "...", "sha256": "...", "size": 1234567 }
+    }
+  }
+  ```
+
+  平台键由当前 OS / 架构生成：`windows-x64`、`macos-arm64`；当前平台在清单中缺少条目且确实有新版本时报 `validation`（退出码 3）。
+- 下载文件先写入更新暂存目录的临时文件，校验通过后只从压缩包中解出 `pagent.exe`（Windows zip）或 `pagent`（macOS tar.gz，权限 0755），再替换当前正在运行的二进制：
+  - Windows：先把当前 exe 重命名为同目录的 `pagent.exe.old-<pid>-<nonce>`，再把新文件放入 `pagent.exe`；任何一步失败都会回滚原文件。旧备份在下次启动 PAgent 时自动清理（运行时旧文件仍被占用，无法立即删除）。
+  - macOS：同目录原子重命名替换。
+  - 运行中的 `pagent serve` 不会阻止替换，但会继续使用旧版本，需手动重启；替换不会修改 vault 与配置。
+- `--json` 输出：`update --check --json` 返回 `current_version`、`latest_version`、`update_available`、`notes_url`、`asset`（`platform` / `url` / `sha256` / `size`，当前平台无条目且无需更新时为 `null`）；安装模式额外返回 `updated`（布尔）、`restart_required`（本次是否已替换，布尔）、`exe`（当前可执行文件路径）。已是最新版本时安装命令也成功返回，`updated` / `restart_required` 为 `false`。
+- 失败分类：网络 / HTTP / 清单格式 / 校验 / 解压 / 文件替换失败报 `other`（退出码 1）；缺少 `--yes` 或平台无可用更新包报 `validation`（退出码 3）。
 
 ### 任务模块：`pagent task ...`
 
@@ -235,6 +271,7 @@ position: 1
 ## 安全与非目标
 
 - Web 服务没有认证，默认只监听 `127.0.0.1`；请勿直接暴露到公网。
+- 更新只在显式运行 `pagent update` 时联网；任务命令、`pagent serve` 与 Web 界面不会后台检查更新或发起网络请求。TLS 根证书取自操作系统信任库，会信任本机安装的根证书（如本地代理 / 加速工具的证书）；更新包完整性还依赖 HTTPS 与更新清单中的 SHA-256。当前二进制未做代码签名，更新清单也未单独签名，安全性依赖 GitHub Release 账号与传输层。
 - 不做：重复任务、提醒通知、多用户、多机同时运行、云同步、子任务 checklist、网页端富文本编辑器、Obsidian 内新建任务。
 
 ## 仓库内的其他文档

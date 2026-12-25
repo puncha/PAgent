@@ -1,8 +1,9 @@
 //! End-to-end CLI tests using the compiled `pagent` binary.
 
+use std::collections::HashMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpStream;
+use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -996,7 +997,7 @@ fn cli_groups_task_commands_under_task_subcommand() {
     let top_cmds = listed_subcommands(&top_help);
     assert_eq!(
         top_cmds,
-        vec!["task", "trash", "vault", "reindex", "serve"],
+        vec!["task", "trash", "vault", "reindex", "serve", "update"],
         "{top_help}"
     );
     assert!(top_help.contains("个人助理"), "{top_help}");
@@ -1394,4 +1395,525 @@ fn empty_label_color_matches_http_behavior() {
 
     let out = env.run(&["task", "labels", "set-color", "foo", ""]);
     assert_eq!(out.status.code(), Some(3));
+}
+
+#[test]
+fn update_installs_archive_over_copied_binary() {
+    use sha2::{Digest, Sha256};
+
+    let env = Env::new();
+    let platform = test_platform_key();
+    let exe_dir = tempfile::tempdir().unwrap();
+    let exe_name = if cfg!(windows) {
+        "pagent.exe"
+    } else {
+        "pagent"
+    };
+    let exe = exe_dir.path().join(exe_name);
+    fs::copy(bin(), &exe).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    let payload = b"new pagent binary payload".to_vec();
+    let archive_bytes = if cfg!(windows) {
+        let mut cursor = std::io::Cursor::new(Vec::new());
+        {
+            let mut writer = zip::ZipWriter::new(&mut cursor);
+            let options = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated);
+            writer.start_file("README.md", options).unwrap();
+            writer.write_all(b"readme").unwrap();
+            writer.start_file("pagent.exe", options).unwrap();
+            writer.write_all(&payload).unwrap();
+            writer.finish().unwrap();
+        }
+        cursor.into_inner()
+    } else {
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        {
+            let mut builder = tar::Builder::new(&mut encoder);
+            let mut header = tar::Header::new_gnu();
+            header.set_size(payload.len() as u64);
+            header.set_mode(0o755);
+            header.set_cksum();
+            builder
+                .append_data(&mut header, "pagent", payload.as_slice())
+                .unwrap();
+            builder.finish().unwrap();
+        }
+        encoder.finish().unwrap()
+    };
+    let asset_sha = {
+        let digest = Sha256::digest(&archive_bytes);
+        let mut out = String::with_capacity(64);
+        for byte in digest {
+            out.push_str(&format!("{byte:02x}"));
+        }
+        out
+    };
+
+    let (listener, port) = bind_mock_http();
+    let base = format!("http://127.0.0.1:{port}");
+    let asset_path = if cfg!(windows) {
+        "/asset.zip"
+    } else {
+        "/asset.tar.gz"
+    };
+    let asset_url = format!("{base}{asset_path}");
+    let manifest = json!({
+        "version": "99.0.0",
+        "notes_url": "https://github.com/puncha/PAgent/releases/tag/v99.0.0",
+        "assets": {
+            platform: {
+                "url": asset_url,
+                "sha256": asset_sha,
+                "size": archive_bytes.len()
+            }
+        }
+    })
+    .to_string();
+    let mut routes = HashMap::new();
+    routes.insert("/latest.json".to_string(), manifest.into_bytes());
+    routes.insert(asset_path.to_string(), archive_bytes);
+    serve_mock_http(listener, routes);
+
+    let out = Command::new(&exe)
+        .env("APPDATA", &env.appdata)
+        .env("LOCALAPPDATA", &env.localappdata)
+        .env("XDG_CONFIG_HOME", &env.appdata)
+        .env("XDG_CACHE_HOME", &env.localappdata)
+        .env("PAGENT_UPDATE_MANIFEST_URL", format!("{base}/latest.json"))
+        .args(["update", "--yes", "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["update_available"], true);
+    assert_eq!(report["updated"], true);
+    assert_eq!(report["restart_required"], true);
+    assert_eq!(report["latest_version"], "99.0.0");
+    assert_eq!(report["exe"], exe.display().to_string());
+    assert_eq!(fs::read(&exe).unwrap(), payload);
+
+    if cfg!(windows) {
+        let leftovers: Vec<_> = fs::read_dir(exe_dir.path())
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().to_string())
+            .filter(|name| name.starts_with("pagent.exe.old-"))
+            .collect();
+        assert!(!leftovers.is_empty(), "expected .old-* backup on Windows");
+    }
+}
+
+fn test_platform_key() -> String {
+    let os = std::env::consts::OS;
+    let arch = match std::env::consts::ARCH {
+        "x86_64" => "x64",
+        "aarch64" => "arm64",
+        other => other,
+    };
+    format!("{os}-{arch}")
+}
+
+fn bind_mock_http() -> (TcpListener, u16) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    (listener, port)
+}
+
+fn serve_mock_http(listener: TcpListener, routes: HashMap<String, Vec<u8>>) {
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else {
+                break;
+            };
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+            let mut request_line = String::new();
+            {
+                let mut reader = BufReader::new(&stream);
+                if reader.read_line(&mut request_line).is_err() {
+                    continue;
+                }
+            }
+            let path = request_line
+                .split_whitespace()
+                .nth(1)
+                .unwrap_or("/")
+                .split('?')
+                .next()
+                .unwrap_or("/");
+            let response = if let Some(body) = routes.get(path) {
+                let mut bytes = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                )
+                .into_bytes();
+                bytes.extend_from_slice(body);
+                bytes
+            } else {
+                b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec()
+            };
+            let _ = stream.write_all(&response);
+            let _ = stream.flush();
+        }
+    });
+}
+
+const UPDATE_TEST_CA_PEM: &str = "-----BEGIN CERTIFICATE-----
+MIIDWDCCAkCgAwIBAgIUE7VFjVEEVyZIiDnsXowFbMrcbZMwDQYJKoZIhvcNAQEL
+BQAwQzELMAkGA1UEBhMCVVMxFDASBgNVBAoMC1BBZ2VudCBUZXN0MR4wHAYDVQQD
+DBVQQWdlbnQgVXBkYXRlIFRlc3QgQ0EwIBcNMjYxMjI0MDMyMjM0WhgPMjEyNjEx
+MzAwMzIyMzRaMEMxCzAJBgNVBAYTAlVTMRQwEgYDVQQKDAtQQWdlbnQgVGVzdDEe
+MBwGA1UEAwwVUEFnZW50IFVwZGF0ZSBUZXN0IENBMIIBIjANBgkqhkiG9w0BAQEF
+AAOCAQ8AMIIBCgKCAQEAp3IErXp/N9PDxz4qC1gdexY0mOFMWKXQUh3wPDkVuy2p
+wQMByUxMqkHN2zQjLslmfweR0Du9NXL1kXC1ur8ht10IzAO8mwDmlmO8oZVWAbNi
+vwVOBIehXqeoJlR5UDcrR4zLj9riLqq7/Vy1mZ6FK46nlGBXds9woRmdNfTd03N5
+p16sKZj36Wor+W5gmTysfb2DGy5kiIgioEbKYB68t2hajS8Q0ah00fl340g1q9DK
+X40hf3JyBvPnwnzMcvc4NflIGCNCk8fMxGb0uY/4yb9kj5BCz+mjM51XoAjIOn4p
+w0uh42O1Yc0UbOVYNo1G+olc5Goj2ZkZJFoDFEc04wIDAQABo0IwQDAPBgNVHRMB
+Af8EBTADAQH/MA4GA1UdDwEB/wQEAwIBhjAdBgNVHQ4EFgQUdzaQzPm1iPoCjFCk
+SZ9e5P2+NxIwDQYJKoZIhvcNAQELBQADggEBAJSWzvxCg8X/oFc7QhSEZo+0SXLk
+YzSV4evBmyXz6iTtzL7kpNO2xnI94xfC/qlbrC0vXzPjUgy1bpIzmkHqoQV7Ey+w
+6m7H7KzE/4xguybuDwZf4Rqtq9QHYlRw1ty32sujmeI7kwZwfIzJxm9g/UsKvd4Z
+vF8JR1wrxbjrlPU9JQcOnOsxjjO2VuqxoF2fO6+uOAHEkeXIgOtDWIxmValUqaBq
+X7iwKVtSgXQN1wYNEUhCZLxaGwQhPq0WSpF4cJ7gZr12HxZhYTPuRn6yj9NX/3zD
+n8SVoKWuXQvYoQ3/o6Towd2m7OUiiUcLOfQVqun4J6cZ7a5fJdJjDMHDybo=
+-----END CERTIFICATE-----";
+
+const UPDATE_TEST_LEAF_PEM: &str = "-----BEGIN CERTIFICATE-----
+MIIDcTCCAlmgAwIBAgIUKBzghRQsoxXPTrx7AiJmS1GL4OUwDQYJKoZIhvcNAQEL
+BQAwQzELMAkGA1UEBhMCVVMxFDASBgNVBAoMC1BBZ2VudCBUZXN0MR4wHAYDVQQD
+DBVQQWdlbnQgVXBkYXRlIFRlc3QgQ0EwIBcNMjYxMjI0MDMyMjM0WhgPMjEyNjEx
+MzAwMzIyMzRaMDcxCzAJBgNVBAYTAlVTMRQwEgYDVQQKDAtQQWdlbnQgVGVzdDES
+MBAGA1UEAwwJMTI3LjAuMC4xMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKC
+AQEA1FhqLVRRaZk/VjbjSkDJAXlWk7ZxUpu4FWnTnEmpzQ1w4Qt5+/uVSYX+FYGs
+V3AHLPoLZJ1t4FMysSaJoA96AEd+sEyjP1jlQKGEcj+FCDq8/uw8vPAFlMIvUFMK
+EqBkiD38ytxYkn9I8QluTavA1ZbKJwoZETuS/le/prkI8ZZnfn909/W3/fQkOOHZ
+E9TxobIlJIhXcsrqeaDWpeb+43bbuPqR/wxLlFf2tUHrP1OzTeZ8/P76pEzkBImr
+U3MCBSNmWc2twm3ZSzlsG5kpNFfVK4+3+MxtmEzUdBZbHu7uIA7goSDxOSypd2F1
+xBo5DAdhlEC9DSvrEiGYR1UufQIDAQABo2cwZTAMBgNVHRMBAf8EAjAAMA4GA1Ud
+DwEB/wQEAwIFoDATBgNVHSUEDDAKBggrBgEFBQcDATAPBgNVHREECDAGhwR/AAAB
+MB8GA1UdIwQYMBaAFHc2kMz5tYj6AoxQpEmfXuT9vjcSMA0GCSqGSIb3DQEBCwUA
+A4IBAQCmiRsbY3fKBYdwpn09w0sURIN+4NwmQDp+4cQRTrz5SpwdBlDXOcYqS7IR
+DN3LQWGIBtoDouUDjaghoJV45EffmshuFMOrccKPgmEIPMiTobHMMA1+y1jVp9xq
+y4ByEvBEWkRYkqrxekzft+5Tkh9KNvOCzRvg1Y64Yji8pha7hlQFGfI/89rxAwg5
+I4QKn8kgMW7BlfMbqGAWh0/UIBGIYVnInU/tgV1qb7xjhWt/aGdnegXUX9Irhw/1
+gGC2/eW/bh+qafVSY7MHJsnWd7wBRidPiJ733Noa9vh5kCJS2KcXE4x00FlP6EQu
+DTsEeslafxrZbw+1n0aPN3FlIrlp
+-----END CERTIFICATE-----";
+
+const UPDATE_TEST_LEAF_KEY_PEM: &str = "-----BEGIN RSA PRIVATE KEY-----
+MIIEowIBAAKCAQEA1FhqLVRRaZk/VjbjSkDJAXlWk7ZxUpu4FWnTnEmpzQ1w4Qt5
++/uVSYX+FYGsV3AHLPoLZJ1t4FMysSaJoA96AEd+sEyjP1jlQKGEcj+FCDq8/uw8
+vPAFlMIvUFMKEqBkiD38ytxYkn9I8QluTavA1ZbKJwoZETuS/le/prkI8ZZnfn90
+9/W3/fQkOOHZE9TxobIlJIhXcsrqeaDWpeb+43bbuPqR/wxLlFf2tUHrP1OzTeZ8
+/P76pEzkBImrU3MCBSNmWc2twm3ZSzlsG5kpNFfVK4+3+MxtmEzUdBZbHu7uIA7g
+oSDxOSypd2F1xBo5DAdhlEC9DSvrEiGYR1UufQIDAQABAoIBABv+jADt3M3PJkp3
+cf+YCufm10MiCk6ZuOsZyIwSKhCedQM2QB64TDYlNBohvlbIril/zYC2QIYScdxo
++DvhznO6+TjE4cC4N4ENyihFt4QeOkxhWKCQBCxYbWRpjipmetp7UZhs9EBcB4G/
+fItA2WtPNddvvV5IPFjLuLiCLGus6tgz5z5NXWWHXHd1vo8+Uqb6gUde9MRT632h
+pde526wHnzbdQ7acbwdolDH+jnuxPgnrNm7oqYtlCK8rWPTq2TlAil4wEYee7n8k
+0vhl/kaLHfuJ1cF4WK5zbHkj6EPd1SqMBBO6swXgMBXR2fOdvGqDCJ6ZSQMVYfu9
+et7XOAECgYEA+eufPPlXx26UbmWjoVaXoQxWLv3k79x0DuxYkH/G60UYDxl2RuvW
+iHCRLJU5bBj8bUjFP5x67SVpA2uAh+XqpWwzHoFa/LeGfZS1MItFqrEm8VOruP4R
+PtaOCJbvOC0XgT7M7QDoejZUv6VSAlrj1yS91QoVfDDjVOdGSIowdDUCgYEA2YLL
+YDm9WyQXl4T0jtIw7sRgdSWu5Zf6ayZ+NyzFbYSsNtxNdhnXun4ZaKBs/HnJPK6T
+AdFfTG1kOwV6rObIarK5Lkh+jUJbUzyUwzsziJIVQnX/7ZPp0LBR6OJbPjXtcGyZ
+sjYQcU4gRSOLMODs5mZa/zefpmuAYJBTDmz2iikCgYBAKih2BSZuQ4vEVEAQmiTP
+6lTuN61hj94UPsX2Q3gUy2aD6eueBcrMuOns4lsdz8RvYnGSBWDiJeqyQBV9zp/R
+3Ne7C0cK/yt+boGedwNp8ZWn++1oz4Ip+ff5aJb+e0U/n5oJd2Q4jF5x3cYSaLd6
+cypx2ebuPbcAA2jeEuyhyQKBgBVak+DUilSCTJahhOjolck7GkUl9++uZfVTCB0e
+lhtUZRvVsP0hOF6ktpXg+hInWqxMbz5Ecdis/KQWu55x4ccn2KpEj7gKhbC8R9aK
+31pPDStDLmcCmHfWd5QndNG8tZzN7KDkUeTtyJlBDg80Zc2Qyuo3acMK1sWkJaNK
+60FRAoGBAIKexdKnX0X1ZCdNS7jpM6KMDvtKrJwewZdm/D2uKaF6W3X5yCeY5Nt+
+isHsgrJarPMfLZUSHK/USCdlIZ0H1Hbc3FsVsEHRRfAdn0ogd92M1e0tjBBHrqYv
+weneJIvaPmcq7SqG8dsctF4TEHSJMhF5VOHaBfBW6yqbHPw/tU6v
+-----END RSA PRIVATE KEY-----";
+
+fn serve_mock_https(listener: TcpListener, body: Vec<u8>) {
+    std::thread::spawn(move || {
+        let certs: Vec<_> = rustls_pemfile::certs(&mut std::io::Cursor::new(UPDATE_TEST_LEAF_PEM))
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .unwrap();
+        let key = rustls_pemfile::private_key(&mut std::io::Cursor::new(UPDATE_TEST_LEAF_KEY_PEM))
+            .unwrap()
+            .unwrap();
+        #[allow(deprecated)]
+        let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+        let config = rustls::ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(certs, key)
+            .unwrap();
+        let config = std::sync::Arc::new(config);
+        for stream in listener.incoming() {
+            let Ok(stream) = stream else {
+                break;
+            };
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+            let Ok(conn) = rustls::ServerConnection::new(config.clone()) else {
+                continue;
+            };
+            let mut tls = rustls::StreamOwned::new(conn, stream);
+            let mut request = Vec::new();
+            let mut buf = [0u8; 1024];
+            loop {
+                match tls.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        request.extend_from_slice(&buf[..n]);
+                        if request.windows(4).any(|window| window == b"\r\n\r\n") {
+                            break;
+                        }
+                    }
+                }
+            }
+            let header = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = tls.write_all(header.as_bytes());
+            let _ = tls.write_all(&body);
+            let _ = tls.flush();
+        }
+    });
+}
+
+#[test]
+fn update_check_and_install_use_manifest_and_json_contract() {
+    let env = Env::new();
+    let platform = test_platform_key();
+    let current = env!("CARGO_PKG_VERSION");
+    let (listener, port) = bind_mock_http();
+    let base = format!("http://127.0.0.1:{port}");
+    let asset_url = format!("{base}/asset.zip");
+    let fake_asset = b"not the expected bytes".to_vec();
+    let fake_asset_len = fake_asset.len();
+    let expected_sha = "0".repeat(64);
+
+    let manifest_available = json!({
+        "version": "99.0.0",
+        "notes_url": "https://github.com/puncha/PAgent/releases/tag/v99.0.0",
+        "assets": {
+            platform.clone(): {
+                "url": asset_url,
+                "sha256": expected_sha,
+                "size": fake_asset.len()
+            }
+        }
+    })
+    .to_string();
+    let manifest_current = json!({
+        "version": current,
+        "notes_url": "https://github.com/puncha/PAgent/releases/tag/v0.3.1",
+        "assets": {
+            platform.clone(): {
+                "url": asset_url,
+                "sha256": expected_sha,
+                "size": fake_asset.len()
+            }
+        }
+    })
+    .to_string();
+    let manifest_missing_platform = json!({
+        "version": "99.0.0",
+        "assets": {}
+    })
+    .to_string();
+
+    let mut routes = HashMap::new();
+    routes.insert(
+        "/available.json".to_string(),
+        manifest_available.into_bytes(),
+    );
+    routes.insert("/current.json".to_string(), manifest_current.into_bytes());
+    routes.insert(
+        "/missing.json".to_string(),
+        manifest_missing_platform.into_bytes(),
+    );
+    routes.insert("/asset.zip".to_string(), fake_asset);
+    serve_mock_http(listener, routes);
+
+    let available_url = format!("{base}/available.json");
+    let current_url = format!("{base}/current.json");
+    let missing_url = format!("{base}/missing.json");
+
+    // --check --json reports the update and current platform asset.
+    let out = env
+        .command()
+        .env("PAGENT_UPDATE_MANIFEST_URL", &available_url)
+        .args(["update", "--check", "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["current_version"], current);
+    assert_eq!(report["latest_version"], "99.0.0");
+    assert_eq!(report["update_available"], true);
+    assert_eq!(
+        report["notes_url"],
+        "https://github.com/puncha/PAgent/releases/tag/v99.0.0"
+    );
+    assert_eq!(report["asset"]["platform"], platform);
+    assert_eq!(report["asset"]["url"], asset_url);
+    assert_eq!(report["asset"]["sha256"], expected_sha);
+    assert_eq!(report["asset"]["size"], fake_asset_len);
+
+    // Up-to-date check.
+    let out = env
+        .command()
+        .env("PAGENT_UPDATE_MANIFEST_URL", &current_url)
+        .args(["update", "--check", "--json"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["current_version"], current);
+    assert_eq!(report["latest_version"], current);
+    assert_eq!(report["update_available"], false);
+
+    // Human check output.
+    let out = env
+        .command()
+        .env("PAGENT_UPDATE_MANIFEST_URL", &available_url)
+        .args(["update", "--check"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        text.contains("99.0.0") && text.contains("pagent update"),
+        "{text}"
+    );
+
+    // --json install without --yes is rejected as validation, without downloading.
+    let out = env
+        .command()
+        .env("PAGENT_UPDATE_MANIFEST_URL", &available_url)
+        .args(["update", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    assert!(out.stdout.is_empty());
+    let err: Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(err["error"]["kind"], "validation");
+    assert!(err["error"]["message"].as_str().unwrap().contains("--yes"));
+
+    // Non-interactive install without --yes is also rejected.
+    let out = env
+        .command()
+        .env("PAGENT_UPDATE_MANIFEST_URL", &available_url)
+        .args(["update"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("--yes"));
+
+    // --yes downloads the fake asset but checksum mismatch fails before swapping.
+    let out = env
+        .command()
+        .env("PAGENT_UPDATE_MANIFEST_URL", &available_url)
+        .args(["update", "--yes", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(out.stdout.is_empty());
+    let err: Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(err["error"]["kind"], "other");
+    assert!(
+        err["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("SHA-256"),
+        "{err}"
+    );
+
+    // Missing platform asset is a validation error.
+    let out = env
+        .command()
+        .env("PAGENT_UPDATE_MANIFEST_URL", &missing_url)
+        .args(["update", "--check", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    let err: Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(err["error"]["kind"], "validation");
+
+    // Manifest 404 is an "other" error.
+    let out = env
+        .command()
+        .env(
+            "PAGENT_UPDATE_MANIFEST_URL",
+            format!("{base}/does-not-exist.json"),
+        )
+        .args(["update", "--check", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let err: Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(err["error"]["kind"], "other");
+
+    // Help documents both flags.
+    let help = env.ok_text(&["update", "--help"]);
+    assert!(help.contains("--check") && help.contains("--yes"), "{help}");
+}
+
+#[test]
+fn update_tls_trusts_native_certificate_store() {
+    let env = Env::new();
+    let current = env!("CARGO_PKG_VERSION");
+    let manifest = json!({
+        "version": current,
+        "assets": {}
+    })
+    .to_string();
+    let (listener, port) = bind_mock_http();
+    serve_mock_https(listener, manifest.into_bytes());
+    let ca_path = env._dir.path().join("update-test-ca.pem");
+    fs::write(&ca_path, UPDATE_TEST_CA_PEM).unwrap();
+
+    let out = env
+        .command()
+        // rustls-native-certs reads SSL_CERT_FILE in place of the OS store;
+        // this simulates trusting a locally installed root such as Watt Toolkit.
+        .env("SSL_CERT_FILE", &ca_path)
+        .env_remove("SSL_CERT_DIR")
+        .env(
+            "PAGENT_UPDATE_MANIFEST_URL",
+            format!("https://127.0.0.1:{port}/latest.json"),
+        )
+        .args(["update", "--check", "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["current_version"], current);
+    assert_eq!(report["latest_version"], current);
+    assert_eq!(report["update_available"], false);
 }

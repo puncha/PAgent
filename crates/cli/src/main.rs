@@ -2,6 +2,7 @@
 
 mod task;
 mod trash;
+mod update;
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -15,6 +16,7 @@ use serde_json::{json, Value};
 
 use crate::task::TaskCmd;
 use crate::trash::TrashCmd;
+use crate::update::UpdateArgs;
 
 #[derive(Parser, Debug)]
 #[command(
@@ -51,6 +53,8 @@ enum Commands {
     Reindex,
     /// 启动本地 Web 服务
     Serve(ServeArgs),
+    /// 检查并安装 PAgent 更新
+    Update(UpdateArgs),
 }
 
 #[derive(Subcommand, Debug)]
@@ -115,6 +119,7 @@ fn json_flag_in_raw_args(raw_args: &[String]) -> bool {
 }
 
 fn main() -> ExitCode {
+    update::cleanup_old_exe_backups();
     let raw_args: Vec<String> = std::env::args().collect();
     let cli = match Cli::try_parse_from(&raw_args) {
         Ok(cli) => cli,
@@ -191,6 +196,7 @@ fn run(cli: Cli) -> Result<()> {
         }
         Commands::Serve(args) => cmd_serve(vault, args, json),
         Commands::Reindex => cmd_reindex(vault, json),
+        Commands::Update(args) => update::run(args, json),
     }
 }
 

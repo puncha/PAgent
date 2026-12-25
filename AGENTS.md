@@ -56,7 +56,7 @@
 改代码时不得破坏以下约定：
 
 1. **vault 是唯一事实来源**：程序只写带 `id` 的任务 Markdown（包括 vault 内扫描到的任务文件，用于 `done_at` 规范化与过期 rollover）和 `<vault>/.pagent/` 目录（`labels.yaml`、`trash/`），不得修改普通笔记。SQLite 索引可随时删除或用 `pagent reindex` 重建，不能把状态只存在索引里。
-2. **确定性与离线**：不依赖外部服务、账号或网络；同一份 vault 和输入应得到相同结果（标签颜色用 FNV-1a 哈希、排序用中点插入、时间取本机时区）。
+2. **确定性与离线**：任务读写与 Web 服务不依赖外部服务、账号或网络；同一份 vault 和输入应得到相同结果（标签颜色用 FNV-1a 哈希、排序用中点插入、时间取本机时区）。唯一允许联网的是用户显式运行的 `pagent update`（见第 14 条）；不得在任务命令、`serve` 或 Web 请求中后台检查 / 下载更新。
 3. **frontmatter 保真**：使用 `frontmatter.rs` 的基于行编辑器；未改动的字段、未知键、注释、键顺序和正文保持原始文本；固定键顺序且 `position` 在最后。
 4. **原子写入与串行化**：文件写入（含 `init_vault` 的模板与 `config.toml`）经 `fsutil::atomic_write`（同目录 `.pagent-tmp-*` + fsync + 重命名）；写操作与 schema 创建/重置均持有 `write.lock`（最多等待 10 秒），业务写入放在 SQLite `IMMEDIATE` 事务中。
 5. **所有读写走 `VaultStore`**：业务逻辑放在 `run_tx` 闭包内，保证先增量扫描同步、再 rollover、最后执行业务操作；不要在 store 之外直接读写任务文件或索引。
@@ -72,6 +72,7 @@
     - 所有失败必须明确提示：看板级失败用错误 toast；表单校验与弹窗内操作失败显示在弹窗自身的错误区域或状态栏。后台静默同步连续失败只在首次失败时弹 toast，恢复后再失败可再次提示。
     - 用户可见的反馈行为以 `README.md`「功能一览」为准，改前端提示逻辑时同步核对。
 13. **回收站规则**：`.pagent/trash/` 是回收站唯一存放位置，列表 / 恢复 / 清空直接读写该目录而不依赖 SQLite（删索引或 `reindex` 后仍可用）；不得把回收站文件扫描进任务索引。无效回收站文件保留在列表中并标记 `valid: false`，恢复报 `validation`；恢复时任务 ID 或目标路径已存在必须报 `conflict`，保留 `archived`/`done` 等原状态、重算 `position`、更新 `updated_at`，未归档的过期任务再 rollover；清空必须显式确认（CLI `trash purge` 必须带 `--yes`，Web 回收站页签两步确认），清空只删除 `.pagent/trash/` 下的内容。
+14. **自更新规则**：只有 `pagent update` 命令可以访问网络（`crates/cli/src/update.rs`）；默认更新清单为 GitHub Releases 的 `latest.json`，可用 `PAGENT_UPDATE_MANIFEST_URL` 覆盖（仅测试 / 镜像用途）。更新必须是 HTTPS（覆盖为 `http://` 的测试清单时才允许 http 资产地址）；TLS 必须通过 `ureq` 的 `native-certs` feature 从操作系统信任库加载根证书，不得改回只信任内置根证书，以兼容用户本机安装的根证书（如 Watt Toolkit / SteamTools 本地加速）；当前不读取系统代理或 `HTTPS_PROXY`，如需代理支持应显式设计并写入文档。先校验清单中的 `size` 与 `sha256` 再改动任何文件、只从压缩包解出当前平台的可执行文件（Windows 期望 `pagent.exe`，其余期望 `pagent`，macOS 设 0755）；替换前不得破坏原可执行文件：Windows 先将当前 exe 重命名为同目录 `.old-*` 再放入新文件，失败必须回滚，旧备份由下次启动清理；macOS 用同目录原子重命名。安装更新在交互终端需确认，`--json` 或非交互模式必须显式 `--yes`，否则报 `validation`；`--check` 不得下载或修改文件。发布工作流 `.github/workflows/release.yml` 必须生成并上传与 `README.md` 所述格式一致的 `latest.json`（键为 `windows-x64` / `macos-arm64`，含 `url` / `sha256` / `size`），改发布流程或新增平台时同步更新清单与 `platform_key()`。
 
 ## 四、环境与常用命令
 
@@ -100,7 +101,7 @@ npm --prefix web test
 
 - 调试构建下 rust-embed 直接从磁盘读取 `web/dist`：改完前端重新 `npm --prefix web run build` 后刷新页面即可；发布构建会把前端打进二进制。
 - 版本号取自根 `Cargo.toml` 的 `[workspace.package] version`，`pagent --version` 与之一致。
-- `.github/workflows/ci.yml` 在 `main` 的 push / pull request 上运行格式检查、Clippy、Rust 测试及 Web 测试和构建；也可手动触发。`.github/workflows/release.yml` 在推送与 `Cargo.toml` 版本一致的 `v<ver>` tag 时运行测试，构建 macOS arm64 与 Windows x64 产物、生成 SHA256 校验文件并创建 GitHub Release。
+- `.github/workflows/ci.yml` 在 `main` 的 push / pull request 上运行格式检查、Clippy、Rust 测试及 Web 测试和构建；也可手动触发。`.github/workflows/release.yml` 在推送与 `Cargo.toml` 版本一致的 `v<ver>` tag 时运行测试，构建 macOS arm64 与 Windows x64 产物、生成 SHA256 校验文件与 `latest.json` 并创建 GitHub Release。
 
 ## 五、改动检查清单
 
@@ -121,12 +122,12 @@ npm --prefix web test
 | `crates/core/src/**` 内 `#[cfg(test)]` | 各模块单元测试：`frontmatter.rs`（往返保真、标题改别名、未知键与注释、备注换行、校验与 `done` 规范化）、`labels.rs`（哈希颜色、标签名校验、`labels.yaml` 往返）、`yamlutil.rs`（引号规则）、`config.rs`（`tasks_dir` 清洗、vault 标识、配置读写）、`ulid.rs`、`timeutil.rs` |
 | `crates/core/tests/store.rs` | 用临时目录作 vault 的 `VaultStore` 集成测试：增删改查、校验错误、rollover、排序与重编号、ID 前缀解析与歧义、重复 ID、非法文件与冲突副本、外部修改与 `done_at` 规范化、`check` 阈值与 `stale`、标签增删改合并、列表筛选与看板查询、恢复归档、回收站列表 / 恢复（冲突、归档保持、position、过期 rollover）/ 清空、reindex、备注往返与 CRLF |
 | `crates/server/tests/api.rs` | 用 `tower::ServiceExt::oneshot` 测各端点（含 400 / 404 / 409）、排序 / 移动 / 归档、回收站列表 / 恢复 / 冲突 / 清空、标签、check 与静态资源（含 favicon / 图标 / `site.webmanifest`）、文件监听同步外部修改 |
-| `crates/cli/tests/cli.rs` | 用 `assert_cmd` 的端到端测试：`vault init`、任务命令的 `--json` 输出结构与退出码、`rm --json` 与 `trash purge` 必须带 `--yes`、回收站命令、标签命令、`check` / `reindex` / 人类可读输出、CLI rollover、`serve --json` 与旧顶层命令被拒绝 |
+| `crates/cli/tests/cli.rs` | 用 `assert_cmd` 的端到端测试：`vault init`、任务命令的 `--json` 输出结构与退出码、`rm --json` 与 `trash purge` 必须带 `--yes`、回收站命令、标签命令、`check` / `reindex` / 人类可读输出、CLI rollover、`update --check`/更新清单与校验失败路径（本地 mock HTTP）、TLS 使用系统证书库（本地 mock HTTPS + `SSL_CERT_FILE`）、`serve --json` 与旧顶层命令被拒绝 |
 | `web/test/*.test.js` | vitest 覆盖 `dates.js`（日号、ISO 周、格式化）、`dnd.js`（拖拽规划与乐观移动）、`markdown.js`（渲染与消毒）、`labels.test.js`（标签校验与 core 规则一致、标签排序与乐观改名/改色/删除变换）、`label-dialog.test.js`（标签管理弹窗新建、重命名合并确认、改色、两步删除、失败回滚与错误提示）、`archive-dialog.test.js`（归档 / 回收站页签、回收站筛选、恢复冲突、无效条目、两步清空确认）、`card.test.js`（卡片双轨色条、优先级与标签渲染）、`prefs.test.js`（偏好解析容错与 `inboxCollapsed` 序列化）、`inbox-pane.test.js`（Inbox 折叠 class 与无障碍标签同步） |
 
 ## 七、发布
 
-Release 由 `.github/workflows/release.yml` 发布：推送与工作区版本一致的 `v<ver>` tag 后，GitHub Actions 自动测试、构建 macOS arm64 与 Windows x64 包、生成 `SHA256SUMS.txt` 并创建 GitHub Release。两个本地脚本仅用于构建与打包，不直接发布；均先构建前端并检查 `web/dist/index.html`，产物放入 `dist/`，压缩包内容为二进制 + `README.md`。
+Release 由 `.github/workflows/release.yml` 发布：推送与工作区版本一致的 `v<ver>` tag 后，GitHub Actions 自动测试、构建 macOS arm64 与 Windows x64 包、生成 `SHA256SUMS.txt` 与 `latest.json` 并创建 GitHub Release（`latest.json` 供 `pagent update` 使用，包含版本、说明链接和各平台压缩包的 URL / SHA-256 / 大小）。两个本地脚本仅用于构建与打包，不直接发布；均先构建前端并检查 `web/dist/index.html`，产物放入 `dist/`，压缩包内容为二进制 + `README.md`；本地脚本不生成 `latest.json`，该文件只由发布工作流生成。
 
 **Windows**（`scripts\release.ps1`，只构建 `pagent-v<ver>-windows-x64.zip`）：
 

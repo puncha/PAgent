@@ -129,12 +129,50 @@ jobs:
         working-directory: dist
         run: sha256sum pagent-v*-windows-x64.zip pagent-v*-macos-arm64.tar.gz > SHA256SUMS.txt
 
+      - name: Generate latest.json
+        env:
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          import pathlib
+
+          tag = os.environ["TAG"]
+          version = tag.removeprefix("v")
+          repo = os.environ["REPO"]
+          dist = pathlib.Path("dist")
+          specs = [
+              ("windows-x64", f"pagent-v{version}-windows-x64.zip"),
+              ("macos-arm64", f"pagent-v{version}-macos-arm64.tar.gz"),
+          ]
+          assets = {}
+          for key, name in specs:
+              data = (dist / name).read_bytes()
+              assets[key] = {
+                  "url": f"https://github.com/{repo}/releases/download/{tag}/{name}",
+                  "sha256": hashlib.sha256(data).hexdigest(),
+                  "size": len(data),
+              }
+          manifest = {
+              "version": version,
+              "notes_url": f"https://github.com/{repo}/releases/tag/{tag}",
+              "assets": assets,
+          }
+          (dist / "latest.json").write_text(
+              json.dumps(manifest, indent=2, ensure_ascii=False) + "\n",
+              encoding="utf-8",
+          )
+          PY
+
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           assets=(dist/pagent-v*-windows-x64.zip dist/pagent-v*-macos-arm64.tar.gz)
-          gh release create "$GITHUB_REF_NAME" "${assets[@]}" dist/SHA256SUMS.txt \
+          gh release create "$GITHUB_REF_NAME" "${assets[@]}" dist/SHA256SUMS.txt dist/latest.json \
             --repo "$GITHUB_REPOSITORY" \
             --verify-tag \
             --title "PAgent $GITHUB_REF_NAME" \

@@ -43,7 +43,7 @@ crates/
     tests/    api.rs（HTTP 端点集成测试）
   cli/        二进制 pagent（clap）
     build.rs  构建时解析 resources/pagent.ico 并写出 Win32 .res，经 rustc-link-arg 嵌入 Windows 可执行文件
-    src/      main.rs（全局选项与系统命令）、task.rs（任务模块）、trash.rs（回收站模块）
+    src/      main.rs（全局选项与系统命令）、task.rs（任务模块）、trash.rs（回收站模块）、update.rs（自更新：清单 / 下载 / 校验 / 替换）
     tests/    cli.rs（端到端测试）
 resources/    应用图标资源
   app-icon.png  1536×1536 无水印图标母版
@@ -55,7 +55,7 @@ web/          Vite + 原生 JavaScript（ES modules），无框架
   test/       dates.test.js dnd.test.js markdown.test.js labels.test.js label-dialog.test.js archive-dialog.test.js card.test.js prefs.test.js inbox-pane.test.js
   index.html vite.config.js package.json
 .github/
-  workflows/  ci.yml（main push / pull request 的 Rust 与 Web CI，使用 Node.js 26）、release.yml（使用 Node.js 26；版本 tag 触发的双平台构建与 GitHub Release 发布）
+  workflows/  ci.yml（main push / pull request 的 Rust 与 Web CI，使用 Node.js 26）、release.yml（使用 Node.js 26；版本 tag 触发的双平台构建、生成 SHA256SUMS.txt 与 latest.json 并发布 GitHub Release）
 scripts/      release.ps1 / release.sh（本地构建与打包，不直接发布 Release）、generate_icons.py（从 resources/app-icon.png 生成可执行文件图标与 web/public 下的 Web 图标 / manifest，需要 Python 3 + Pillow）
 ```
 
@@ -122,14 +122,16 @@ scripts/      release.ps1 / release.sh（本地构建与打包，不直接发布
 
 | 位置 | 职责 |
 |---|---|
-| `main.rs` `Cli` / `Commands` | clap 全局选项（`--vault`、`--json`）与模块命令分发：`vault init`、`task ...`、`trash ...`、`reindex`、`serve` |
-| `main.rs` `main()` / `print_json_error()` | 把 `AppError` 映射为退出码（`ErrorKind::exit_code()`）与 `--json` 模式的 stderr JSON；`--json` 下参数解析错误也转成 `validation` JSON（退出码 3），解析失败时用 `json_flag_in_raw_args()` 仅识别真正的 `--json` 标志（忽略选项值与 `--` 之后的内容） |
+| `main.rs` `Cli` / `Commands` | clap 全局选项（`--vault`、`--json`）与模块命令分发：`vault init`、`task ...`、`trash ...`、`reindex`、`serve`、`update` |
+| `main.rs` `main()` / `print_json_error()` | 启动时调用 `update::cleanup_old_exe_backups()` 清理 Windows 旧 exe 备份；把 `AppError` 映射为退出码（`ErrorKind::exit_code()`）与 `--json` 模式的 stderr JSON；`--json` 下参数解析错误也转成 `validation` JSON（退出码 3），解析失败时用 `json_flag_in_raw_args()` 仅识别真正的 `--json` 标志（忽略选项值与 `--` 之后的内容） |
 | `main.rs` `resolve_config()` | `--vault` 优先（沿用同 vault 配置中的 `tasks_dir`，否则取 `"Tasks"`；损坏的 `config.toml` 直接报错而不静默回退），否则读取用户 `config.toml`；`open_store()` 打开 `VaultStore` |
 | `main.rs` `emit_json()` | 所有 `--json` 输出经此写到 stdout |
 | `task.rs` `TaskCmd` 及各 `*Args` | 任务子命令定义：`add` / `ls` / `show` / `update` / `done` / `reopen` / `archive` / `restore` / `rm` / `check` / `labels` |
 | `task.rs` `run()` | 子命令分派：组装 `NewTask` / `TaskChanges` / `ListScope` 调用 `VaultStore`，负责 `--date today|tomorrow|yesterday`、`--label` 拆分、`rm --json` 必须带 `--yes` 等 CLI 层规则 |
 | `task.rs` `short_prefix()` 及 `print_*` / `*_line()` | 人类可读输出：短 ID 前缀（唯一时缩短展示）、优先级标记、中文日期、`check` 报告格式化 |
 | `trash.rs` `TrashCmd` / `RestoreArgs` / `PurgeArgs` / `run()` | 回收站子命令：`list` 输出 `TrashEntry` 数组或人类可读清单（空回收站、无效条目提示），`restore` 输出恢复后的任务对象或摘要（含归档 / 完成状态），`purge` 输出 `{"purged": N}` 或清空结果；`purge` 在任何模式下都必须带 `--yes`，否则在 CLI 层报 validation 错误且不触碰回收站 |
+| `update.rs` `UpdateArgs` / `run()` | 唯一联网命令 `pagent update [--check] [--yes]`：`resolve_manifest_url()` 默认使用 GitHub Releases `latest.json` 或 `PAGENT_UPDATE_MANIFEST_URL`；`fetch_manifest()`（ureq + rustls，启用 `native-certs` 从操作系统证书库加载根证书）与 `parse_version()`（semver）比较当前版本；`platform_key()` 生成 `windows-x64` / `macos-arm64` 等清单键；`validate_asset()` 校验 HTTPS / sha256 格式 / size 上限；输出 `CheckReport` / `UpdateReport` JSON 或人类可读文本；安装前检查交互确认（`--json` 或非交互必须 `--yes`，否则 validation） |
+| `update.rs` `install_update()` / `download_asset()` / `stage_and_swap()` / `extract_binary()` / `swap_exe()` | 更新执行链：下载到 `Config::cache_dir()/updates/` 的临时文件并同步写入、核对 `size` 与 SHA-256 → 仅从 zip（`pagent.exe`）或 tar.gz（`pagent`，macOS 设 0755）中解出可执行文件到 exe 同目录临时文件 → `swap_exe()`：Windows 当前 exe 重命名为同目录 `pagent.exe.old-*` 后放入新文件并失败回滚（旧备份由下次启动 `cleanup_old_exe_backups()` 清理），Unix 直接原子 rename；任何失败都删除暂存文件且不破坏原 exe；`archive_kind()` 按 URL 后缀识别压缩格式 |
 | `build.rs` | 仅 Windows MSVC 目标生效：读取 `resources/pagent.ico`，自行拼出含 `RT_ICON` / `RT_GROUP_ICON` 的 `.res` 文件，不依赖 `rc.exe` / `windres`；通过 `cargo:rustc-link-arg-bin=pagent=...` 交给链接器，非 MSVC Windows 目标给出警告并跳过 |
 
 ## web（前端）
@@ -240,6 +242,22 @@ CLI trash.rs::run / server trash handler / archive-dialog.js
   → 响应（CLI JSON / HTTP JSON / 弹窗回调 + toast）
 ```
 
+**9. 自更新（`pagent update`）**
+
+```
+cli update.rs::run()
+  → resolve_manifest_url()（PAGENT_UPDATE_MANIFEST_URL 覆盖或默认 GitHub latest.json）
+  → fetch_manifest()（ureq + native-certs，超时与清单大小上限）→ semver 比较 → platform_key() 选取资产
+  → --check：只输出 CheckReport / 文本，不下载不写文件
+  → 未更新：输出 UpdateReport / 文本，返回成功
+  → 安装：交互确认或 --yes（--json / 非交互缺少 --yes 报 validation）
+      → install_update()：
+          download_asset() 到 Config::cache_dir()/updates/ 临时文件，校验 size + SHA-256
+          → stage_and_swap()：extract_binary() 仅解出 pagent.exe（zip）/ pagent（tar.gz，0755）到 exe 同目录临时文件
+          → swap_exe()：Windows rename exe → .old-*，rename 新文件 → exe（失败回滚）；macOS rename 覆盖
+          → 删除下载临时文件；成功提示重启正在运行的 pagent serve
+```
+
 ## 关键不变量由谁保证
 
 | 不变量 / 契约 | 实现位置 | 测试位置 |
@@ -265,6 +283,7 @@ CLI trash.rs::run / server trash handler / archive-dialog.js
 | 标签引用数含已归档、未使用为 0；标签弹窗乐观更新失败回滚 | `db.rs::list_label_infos/load_label_info`、`server/lib.rs` 标签端点、`web/src/labels.js`、`main.js` 标签 actions、`label-dialog.js` | `store.rs` / `api.rs` 标签测试、`web/test/labels.test.js`、`web/test/label-dialog.test.js` |
 | 前端卡片双轨色条（优先级轨 + 标签轨） | `web/src/card.js::cardFor/stripeFor`、`web/src/style.css`（`.card-rails`） | `web/test/card.test.js` |
 | 回收站列表 / 恢复 / 清空：直接读 `.pagent/trash/`、无效条目隔离、ID/路径冲突、保留归档状态、重算 position、过期再 rollover；清空必须显式确认（CLI `--yes`、Web 两步确认） | `store.rs::trash/restore_trash/purge_trash/resolve_trash_entry`、`cli/trash.rs`、`server/lib.rs` 回收站端点、`web/src/archive-dialog.js` | `store.rs::trash_list_restore_conflict_archive_and_purge`、`restoring_overdue_trash_task_rolls_over_to_today`、`api.rs::trash_endpoints_list_restore_conflict_and_purge`、`cli.rs::trash_list_restore_and_purge_json_human`、`web/test/archive-dialog.test.js` |
+| 自更新只在显式 `pagent update` 联网；TLS 通过 `ureq` 的 `native-certs` 信任操作系统证书库（含本机安装的根证书，用于 Watt Toolkit 等本地加速，不读取系统代理 / `HTTPS_PROXY`）；先校验 size / SHA-256、只解出当前平台可执行文件、失败不破坏原 exe；Windows 通过改名替换并回滚、macOS 原子替换；清单/资产地址 HTTPS（测试覆盖 http 仅限 http 清单）；`latest.json` 由 release 工作流生成 | `cli/update.rs::run/fetch_manifest/http_agent/validate_asset/download_asset/stage_and_swap/extract_from_zip/extract_from_tar_gz/swap_exe/cleanup_old_exe_backups`、`Cargo.toml`（`ureq` `native-certs`）、`.github/workflows/release.yml` | `cli/update.rs` 单元测试（清单解析、URL / sha256 / size 校验、zip / tar.gz 解出、swap 与回滚、旧备份清理）、`crates/cli/tests/cli.rs::update_check_and_install_use_manifest_and_json_contract`、`update_installs_archive_over_copied_binary`（本地 mock HTTP，复制二进制到临时目录后走完整替换）、`update_tls_trusts_native_certificate_store`（本地 mock HTTPS + `SSL_CERT_FILE`） |
 
 ## 测试文件与源码对应
 
@@ -273,7 +292,7 @@ CLI trash.rs::run / server trash handler / archive-dialog.js
 | `crates/core/src/*.rs` 内 `#[cfg(test)]` | 同文件的单元逻辑（`frontmatter.rs`、`labels.rs`、`yamlutil.rs`、`config.rs`、`ulid.rs`、`timeutil.rs`） |
 | `crates/core/tests/store.rs` | `store.rs`、`scan.rs`、`frontmatter.rs`、`db.rs`、`labels.rs`、`index.rs` |
 | `crates/server/tests/api.rs` | `crates/server/src/lib.rs`（端点、静态资源、watcher）、`web/dist` 中构建出的图标与 manifest，依赖 `web/dist` |
-| `crates/cli/tests/cli.rs` | `crates/cli/src/main.rs`、`task.rs`、`trash.rs` 及 `pagent-server` 的 `serve` |
+| `crates/cli/tests/cli.rs` | `crates/cli/src/main.rs`、`task.rs`、`trash.rs`、`update.rs` 及 `pagent-server` 的 `serve` |
 | `web/test/dates.test.js` | `web/src/dates.js` |
 | `web/test/dnd.test.js` | `web/src/dnd.js` |
 | `web/test/markdown.test.js` | `web/src/markdown.js` |

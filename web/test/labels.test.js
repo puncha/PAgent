@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  contrastInk,
   normalizeLabelToken,
   recolorLabelInfo,
   remapTaskLabels,
@@ -33,6 +34,23 @@ describe('normalizeLabelToken (mirrors core normalize_label)', () => {
     expect(normalizeLabelToken('②')).toEqual({ name: '②' });
     expect(normalizeLabelToken('a\u0001b')).toHaveProperty('error');
     expect(normalizeLabelToken('a\u0085b')).toHaveProperty('error');
+  });
+});
+
+describe('contrastInk', () => {
+  it('picks dark ink for light swatches and light ink for dark swatches', () => {
+    expect(contrastInk('#f6e08a')).toBe('#1d1712');
+    expect(contrastInk('#fcf7ec')).toBe('#1d1712');
+    expect(contrastInk('#b9a78c')).toBe('#1d1712');
+    expect(contrastInk('#111111')).toBe('#fffaf2');
+    expect(contrastInk('#5c4b3c')).toBe('#fffaf2');
+    expect(contrastInk('#d9482b')).toBe('#fffaf2');
+  });
+
+  it('falls back to dark ink for missing or non-hex colours', () => {
+    expect(contrastInk('')).toBe('#1d1712');
+    expect(contrastInk('var(--rule-strong)')).toBe('#1d1712');
+    expect(contrastInk(null)).toBe('#1d1712');
   });
 });
 

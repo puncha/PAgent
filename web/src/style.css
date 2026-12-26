@@ -42,6 +42,11 @@
   --ok: #3f7d52;
   --danger: #b3261e;
   --danger-ink: #fff8ef;
+  --danger-soft: rgba(179, 38, 30, 0.08);
+  --danger-shadow: rgba(179, 38, 30, 0.18);
+  --dot-ring: rgba(0, 0, 0, 0.2);
+  --rail-line: rgba(0, 0, 0, 0.35);
+  --rail-shade: rgba(0, 0, 0, 0.18);
   --prio-0: #b9a78c;
   --prio-1: #5f8a5a;
   --prio-2: #c27a12;
@@ -59,7 +64,7 @@
     --surface-2: #241d17;
     --ink: #f1e6d4;
     --ink-2: #cfbfa8;
-    --ink-3: #96846d;
+    --ink-3: #a5947d;
     --rule: #3d3228;
     --rule-strong: #5c4b3c;
     --accent: #ff7a45;
@@ -84,6 +89,11 @@
     --ok: #82c191;
     --danger: #ff7d6d;
     --danger-ink: #240b07;
+    --danger-soft: rgba(255, 125, 109, 0.14);
+    --danger-shadow: rgba(255, 125, 109, 0.28);
+    --dot-ring: rgba(255, 255, 255, 0.2);
+    --rail-line: rgba(255, 255, 255, 0.24);
+    --rail-shade: rgba(255, 255, 255, 0.14);
     --prio-0: #5c4b3c;
     --prio-1: #92c487;
     --prio-2: #ffb454;
@@ -521,7 +531,7 @@ button {
   height: 8px;
   border-radius: 50%;
   background: var(--chip-color, var(--rule-strong));
-  border: 1px solid rgba(0, 0, 0, 0.22);
+  border: 1px solid var(--dot-ring);
 }
 
 .label-chip.active .label-dot {
@@ -1224,13 +1234,13 @@ body.is-dragging .card:hover {
   left: 0;
   display: flex;
   width: 9px;
-  border-right: 1px solid rgba(0, 0, 0, 0.35);
+  border-right: 1px solid var(--rail-line);
 }
 
 .card-prio-rail {
   flex: 0 0 4px;
   background: var(--prio-0);
-  box-shadow: inset -1px 0 0 rgba(0, 0, 0, 0.18);
+  box-shadow: inset -1px 0 0 var(--rail-shade);
 }
 
 .prio-1 .card-prio-rail {
@@ -1354,7 +1364,7 @@ body.is-dragging .card:hover {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  border: 1px solid rgba(0, 0, 0, 0.18);
+  border: 1px solid var(--dot-ring);
 }
 
 .card.done {
@@ -1514,7 +1524,7 @@ body.modal-open {
 
 .label-row.is-armed {
   border-color: var(--danger);
-  box-shadow: 2px 2px 0 rgba(179, 38, 30, 0.18);
+  box-shadow: 2px 2px 0 var(--danger-shadow);
 }
 
 .label-row.is-pending {
@@ -1636,7 +1646,7 @@ body.modal-open {
 
 .label-delete-warning {
   color: var(--danger);
-  background: rgba(179, 38, 30, 0.08);
+  background: var(--danger-soft);
   border: 1.5px solid var(--danger);
 }
 
@@ -1990,7 +2000,7 @@ body.modal-open {
   width: 8px;
   height: 8px;
   background: var(--chip-color, var(--rule-strong));
-  border: 1px solid rgba(0, 0, 0, 0.2);
+  border: 1px solid var(--dot-ring);
   border-radius: 50%;
 }
 
@@ -2098,7 +2108,7 @@ body.modal-open {
   font-size: 0.82rem;
   font-weight: 650;
   color: var(--danger);
-  background: rgba(179, 38, 30, 0.08);
+  background: var(--danger-soft);
   border: 1.5px solid var(--danger);
   border-radius: 5px;
 }
@@ -2442,7 +2452,7 @@ body.modal-open {
   font-size: 0.8rem;
   font-weight: 650;
   color: var(--danger);
-  background: rgba(179, 38, 30, 0.08);
+  background: var(--danger-soft);
   border: 1.5px solid var(--danger);
   border-radius: 5px;
 }
@@ -2548,7 +2558,7 @@ body.modal-open {
   display: inline-block;
   width: 7px;
   height: 7px;
-  border: 1px solid rgba(0, 0, 0, 0.18);
+  border: 1px solid var(--dot-ring);
   border-radius: 50%;
 }
 

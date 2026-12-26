@@ -4,6 +4,18 @@
 /** Neutral swatch used for optimistic placeholders until the server responds. */
 export const NEUTRAL_LABEL_COLOR = '#b9a78c';
 
+/** Pick a readable ink (dark or light) for a label swatch colour. */
+export function contrastInk(hex) {
+  const match = /^#([0-9a-f]{6})$/i.exec(hex || '');
+  if (!match) return '#1d1712';
+  const value = parseInt(match[1], 16);
+  const r = (value >> 16) & 255;
+  const g = (value >> 8) & 255;
+  const b = value & 255;
+  const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return luminance > 0.58 ? '#1d1712' : '#fffaf2';
+}
+
 /** Client-side mirror of the core label rules; the server remains authoritative. */
 export function normalizeLabelToken(raw) {
   const name = String(raw ?? '').trim().replace(/^#+/, '');

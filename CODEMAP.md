@@ -52,7 +52,7 @@ resources/    应用图标资源
 web/          Vite + 原生 JavaScript（ES modules），无框架
   public/     favicon.ico、site.webmanifest、icons/（16 / 32 favicon、180 apple-touch-icon、192 / 512 普通与 maskable 图标；由 scripts/generate_icons.py 生成）
   src/        main.js api.js task-dialog.js archive-dialog.js label-dialog.js labels.js dates.js dnd.js markdown.js toast.js dom.js card.js prefs.js inbox-pane.js style.css
-  test/       dates.test.js dnd.test.js markdown.test.js labels.test.js label-dialog.test.js archive-dialog.test.js card.test.js prefs.test.js inbox-pane.test.js
+  test/       dates.test.js dnd.test.js markdown.test.js labels.test.js label-dialog.test.js archive-dialog.test.js card.test.js prefs.test.js inbox-pane.test.js task-dialog.test.js
   index.html vite.config.js package.json
 .github/
   workflows/  ci.yml（main push / pull request 的 Rust 与 Web CI，使用 Node.js 26）、release.yml（使用 Node.js 26；版本 tag 触发的双平台构建、生成 SHA256SUMS.txt 与 latest.json 并发布 GitHub Release）
@@ -144,8 +144,8 @@ docs/
 | `src/card.js` | 任务卡渲染：`stripeFor()` 计算标签色轨（无标签回退 `--stripe-empty`、单标签纯色、最多前 4 个标签按 180deg 竖直等分渐变）；`cardFor()` 输出 `.card`（`prio-*` / `done`、可访问名称含优先级与标签），左侧双轨 `.card-rails` 依次放置优先级轨 `.card-prio-rail` 与标签轨 `.card-stripe`，以及时间、优先级 `!` 标记、标签 chip 与完成按钮 |
 | `src/main.js` | 看板主体：`state` 与渲染管线；顶栏品牌标记 `.brand-mark` 渲染为 `/icons/icon-192.png` 应用图标；固定 Inbox 列 + ISO 周网格（初始前后各加载若干周，滚动到边缘每次追加 4 周）；上下边缘哨兵（`IntersectionObserver`）可在哨兵进入视口时继续追加 4 周，避免目标月后为空白而停止加载；顶栏提供上 / 下月直接跳转，跳转后重建或复用周范围并定位目标周；`boardQueue` 串行化拉取 / 扩周 / 周范围切换，`mutationGen` 丢弃过期响应；标签 AND 筛选、密度切换（紧凑模式每格最多 3 张 + `+N` 展开）、周末开关、Inbox 折叠切换（`renderInboxCollapsed` / `setInboxCollapsed`，折叠状态随偏好持久化）、偏好存 `localStorage`（`pagent.prefs.v1`，读写经 `prefs.js`）；顶栏 `.label-tools`（动态筛选 chips + 常驻「管理标签」按钮）与 `openLabels()` 标签弹窗接线：对创建 / 改名（含合并）/ 改色 / 删除做快照、乐观更新 `labels`/`labelColors`/`filterLabels`/`tasks`、失败回滚、响应校正与静默全量刷新；拖拽接线与乐观更新、失败回滚 + toast；`quickAdd` / `toggleDone` / `performMove` 成功不弹 toast（界面已直接反馈），失败回滚并弹错误 toast；弹窗保存 / 归档 / 删除、归档恢复 / 永久删除、回收站恢复 / 清空走成功 toast；`openArchive()` 接线 `onTrashRestored`（成功 toast、静默刷新、有日期的活动任务跳转到对应日期）与 `onTrashPurged`；30 秒轮询与窗口 `focus` 重新拉取并重算"今天"；键盘快捷键（`n` / `t` / `d` / `l` / `/` / Esc）；新建 / 编辑 / 归档 / 标签管理弹窗接线 |
 | `src/api.js` | HTTP 封装：`ApiError` 与 `api.board/createTask/patchTask/deleteTask/archive/check/trash/restoreTrash/purgeTrash/purgeTrashEntry/labels/createLabel/patchLabel/deleteLabel`，统一解析 `{"error": "..."}`，每次请求带 30 秒 `AbortController` 超时；标签端点响应含 `task_count` |
-| `src/labels.js` | 纯标签规则与状态变换：`normalizeLabelToken()`（与 core 规则一致，供任务弹窗和标签弹窗复用）、`NEUTRAL_LABEL_COLOR`、按码点排序 `compareLabelNames()`/`sortLabelInfos()`、列表增删改与乐观改名合并 `replaceLabelInfo()`/`renameLabelInfoList()`/`recolorLabelInfo()`/`removeLabelFromList()`、任务标签列表重映射去重 `remapTaskLabels()`/`renameLabelOnTasks()`/`removeLabelFromTasks()`、筛选集合改名 `renameLabelInFilter()` |
-| `src/task-dialog.js` | 新建 / 编辑任务弹窗：全部字段（标题、日期、时间、优先级、标签、备注）、归档、删除；备注在消毒后的 Markdown 预览与编辑之间切换；从 `labels.js` 复用标签名校验；Tab 焦点循环与关闭后焦点恢复；自有 API 调用，通过回调通知看板刷新 |
+| `src/labels.js` | 纯标签规则与状态变换：`normalizeLabelToken()`（与 core 规则一致，供任务弹窗和标签弹窗复用）、`NEUTRAL_LABEL_COLOR`、按标签色底计算可读前景色的 `contrastInk()`（工具栏与任务弹窗 chip 共用，亮色底用深墨、暗色底用浅墨）、按码点排序 `compareLabelNames()`/`sortLabelInfos()`、列表增删改与乐观改名合并 `replaceLabelInfo()`/`renameLabelInfoList()`/`recolorLabelInfo()`/`removeLabelFromList()`、任务标签列表重映射去重 `remapTaskLabels()`/`renameLabelOnTasks()`/`removeLabelFromTasks()`、筛选集合改名 `renameLabelInFilter()` |
+| `src/task-dialog.js` | 新建 / 编辑任务弹窗：全部字段（标题、日期、时间、优先级、标签、备注）、归档、删除；备注在消毒后的 Markdown 预览与编辑之间切换；从 `labels.js` 复用标签名校验、`contrastInk()` 与 `NEUTRAL_LABEL_COLOR` 渲染标签 chip（同时设置 `--chip-color` 与 `--chip-ink`，选中态明暗主题均保持可读）；Tab 焦点循环与关闭后焦点恢复；自有 API 调用，通过回调通知看板刷新 |
 | `src/label-dialog.js` | 标签管理弹窗：本地列表状态；新建标签表单、行内重命名（目标已存在时显示合并确认与警告）、颜色选择即时改色、两步确认删除（4 秒未确认自动撤销、显示受影响任务数警告）；请求期间锁定弹窗与关闭，错误显示在弹窗错误区（删除失败另弹错误 toast），404 删除失败触发列表重载；Tab 焦点循环与关闭后焦点恢复；通过 `actions` 回调交给 `main.js` 执行请求与乐观更新 |
 | `src/archive-dialog.js` | 归档弹窗：顶部“归档 / 回收站”页签（`role="tablist"` + 方向键切换）；归档页按标题 + 备注搜索、恢复、两步确认永久删除；回收站页加载 `.pagent/trash/` 条目、按标题 / 备注 / 文件名本地筛选、无效条目禁用恢复并显示原因、恢复成功调用 `onTrashRestored(task)`、两步确认清空回收站（4 秒未确认自动撤销，切换页签 / 关闭弹窗取消）并调用 `onTrashPurged(count)`；失败在弹窗状态区提示并弹错误 toast；请求成功即使弹窗已关闭仍通知看板刷新；Tab 焦点循环 |
 | `src/prefs.js` | 界面偏好持久化：`PREFS_KEY`（`pagent.prefs.v1`）、`DEFAULT_PREFS`、`parsePrefs()`（容错解析 density / weekends / inboxCollapsed，损坏 JSON 回退默认值）、`serializePrefs()` |
@@ -154,8 +154,8 @@ docs/
 | `src/dnd.js` | 纯拖拽规划（不碰 DOM）：`columnKeyOf()`、`planOptimisticMove()` 等，输入目标列 ID 顺序得到 `before_id` / `after_id`、`date` 变化与乐观布局 |
 | `src/markdown.js` | `renderMarkdown()`：`marked`（GFM、`breaks`）+ DOMPurify 消毒，链接新标签页打开，禁止表单控件与内嵌内容 |
 | `src/toast.js` | 轻量堆叠 toast 提示：最多同时 5 条，错误默认 5200 ms、其他 3200 ms，可点击关闭。通知规范：界面已直接反馈的操作成功不弹 toast；结果不明显或弹窗关闭后看不到结果的操作才弹成功 toast；失败必须提示（表单 / 弹窗内失败用弹窗错误区域，看板级失败用错误 toast） |
-| `src/style.css` | 全部样式：纸质日程本视觉、明暗主题、响应式布局；顶栏 `.brand-mark` 应用图标标记（圆角、描边、硬阴影、轻微旋转）；Inbox 折叠样式（`.inbox-pane.is-collapsed` 在宽屏左侧收成竖排标题窄条、在 ≤1120px 顶部布局收成单行标题栏，`.inbox-toggle` 图标随布局切换方向）；卡片左侧双轨条（`.card-rails` 内 `.card-prio-rail` 优先级色 + `.card-stripe` 标签分段色，窄屏收窄轨宽）；顶栏 `.label-tools` / `.btn-label-manage` 与标签管理弹窗（`.label-dialog`、`.label-row`、颜色选择、合并确认与删除警告）；归档弹窗与回收站页签（`.archive-tabs`、`.archive-trash-bar`、`.archive-item.is-invalid`、`.btn-danger.confirming` 及窄屏适配） |
-| `index.html` / `vite.config.js` / `package.json` | 页面入口（声明 favicon、apple-touch-icon、`site.webmanifest`、明暗 `theme-color` 与应用名）、Vite 配置、前端依赖与脚本（`build` / `test`）；`package.json` 要求 Node.js 26+；`public/` 下的图标与 manifest 由 Vite 原样复制进 `dist/` 并被 `rust-embed` 嵌入 |
+| `src/style.css` | 全部样式：纸质日程本视觉、明暗主题变量（深色专用 `--ink-3` 对比度、`--danger-soft` / `--danger-shadow` 警示底色与阴影、`--dot-ring` 圆点描边、`--rail-line` / `--rail-shade` 双轨分隔）、响应式布局；顶栏 `.brand-mark` 应用图标标记（圆角、描边、硬阴影、轻微旋转）；Inbox 折叠样式（`.inbox-pane.is-collapsed` 在宽屏左侧收成竖排标题窄条、在 ≤1120px 顶部布局收成单行标题栏，`.inbox-toggle` 图标随布局切换方向）；卡片左侧双轨条（`.card-rails` 内 `.card-prio-rail` 优先级色 + `.card-stripe` 标签分段色，窄屏收窄轨宽）；顶栏 `.label-tools` / `.btn-label-manage` 与标签管理弹窗（`.label-dialog`、`.label-row`、颜色选择、合并确认与删除警告）；归档弹窗与回收站页签（`.archive-tabs`、`.archive-trash-bar`、`.archive-item.is-invalid`、`.btn-danger.confirming` 及窄屏适配） |
+| `index.html` / `vite.config.js` / `package.json` | 页面入口（声明 favicon、apple-touch-icon、`site.webmanifest`、明暗 `theme-color` 与跟随 `prefers-color-scheme` 的加载占位文字 `.boot-hint`）、Vite 配置、前端依赖与脚本（`build` / `test`）；`package.json` 要求 Node.js 26+；`public/` 下的图标与 manifest 由 Vite 原样复制进 `dist/` 并被 `rust-embed` 嵌入 |
 
 ## 关键数据流
 
@@ -284,6 +284,7 @@ cli update.rs::run()
 | 前端标签校验与 core 一致 | `web/src/labels.js::normalizeLabelToken`、`labels.rs::normalize_label` | `web/test/labels.test.js` |
 | 标签引用数含已归档、未使用为 0；标签弹窗乐观更新失败回滚 | `db.rs::list_label_infos/load_label_info`、`server/lib.rs` 标签端点、`web/src/labels.js`、`main.js` 标签 actions、`label-dialog.js` | `store.rs` / `api.rs` 标签测试、`web/test/labels.test.js`、`web/test/label-dialog.test.js` |
 | 前端卡片双轨色条（优先级轨 + 标签轨） | `web/src/card.js::cardFor/stripeFor`、`web/src/style.css`（`.card-rails`） | `web/test/card.test.js` |
+| 明暗主题配色变量与标签 chip 可读前景色 | `web/src/style.css`（`:root` / `@media (prefers-color-scheme: dark)` 变量）、`web/src/labels.js::contrastInk`、`web/index.html` 加载占位 `.boot-hint`、`web/src/task-dialog.js` / `main.js` chip 渲染 | `web/test/labels.test.js`、`web/test/task-dialog.test.js` |
 | 回收站列表 / 恢复 / 清空：直接读 `.pagent/trash/`、无效条目隔离、ID/路径冲突、保留归档状态、重算 position、过期再 rollover；清空必须显式确认（CLI `--yes`、Web 两步确认） | `store.rs::trash/restore_trash/purge_trash/resolve_trash_entry`、`cli/trash.rs`、`server/lib.rs` 回收站端点、`web/src/archive-dialog.js` | `store.rs::trash_list_restore_conflict_archive_and_purge`、`restoring_overdue_trash_task_rolls_over_to_today`、`api.rs::trash_endpoints_list_restore_conflict_and_purge`、`cli.rs::trash_list_restore_and_purge_json_human`、`web/test/archive-dialog.test.js` |
 | 自更新只在显式 `pagent update` 联网；TLS 通过 `ureq` 的 `native-certs` 信任操作系统证书库（含本机安装的根证书，用于 Watt Toolkit 等本地加速，不读取系统代理 / `HTTPS_PROXY`）；先校验 size / SHA-256、只解出当前平台可执行文件、失败不破坏原 exe；Windows 通过改名替换并回滚、macOS 原子替换；清单/资产地址 HTTPS（测试覆盖 http 仅限 http 清单）；`latest.json` 由 release 工作流生成 | `cli/update.rs::run/fetch_manifest/http_agent/validate_asset/download_asset/stage_and_swap/extract_from_zip/extract_from_tar_gz/swap_exe/cleanup_old_exe_backups`、`Cargo.toml`（`ureq` `native-certs`）、`.github/workflows/release.yml` | `cli/update.rs` 单元测试（清单解析、URL / sha256 / size 校验、zip / tar.gz 解出、swap 与回滚、旧备份清理）、`crates/cli/tests/cli.rs::update_check_and_install_use_manifest_and_json_contract`、`update_installs_archive_over_copied_binary`（本地 mock HTTP，复制二进制到临时目录后走完整替换）、`update_tls_trusts_native_certificate_store`（本地 mock HTTPS + `SSL_CERT_FILE`） |
 
@@ -298,9 +299,10 @@ cli update.rs::run()
 | `web/test/dates.test.js` | `web/src/dates.js` |
 | `web/test/dnd.test.js` | `web/src/dnd.js` |
 | `web/test/markdown.test.js` | `web/src/markdown.js` |
-| `web/test/labels.test.js` | `web/src/labels.js`（标签校验、排序与乐观改名/改色/合并/删除变换） |
+| `web/test/labels.test.js` | `web/src/labels.js`（标签校验、`contrastInk` 标签 chip 前景色、排序与乐观改名/改色/合并/删除变换） |
 | `web/test/label-dialog.test.js` | `web/src/label-dialog.js`（新建、重命名合并确认、改色、两步删除、失败回滚与错误提示） |
 | `web/test/archive-dialog.test.js` | `web/src/archive-dialog.js`（归档 / 回收站页签、回收站筛选、恢复、无效条目、两步清空确认与错误提示） |
 | `web/test/card.test.js` | `web/src/card.js`（`cardFor`、`stripeFor`） |
 | `web/test/prefs.test.js` | `web/src/prefs.js`（默认值、偏好解析容错、`inboxCollapsed` 序列化往返） |
 | `web/test/inbox-pane.test.js` | `web/src/inbox-pane.js`（折叠 / 展开 class 与 `aria-expanded` / 标签同步） |
+| `web/test/task-dialog.test.js` | `web/src/task-dialog.js`（标签 chip 同时写入 `--chip-color` 与 `--chip-ink`，选中态亮 / 暗底色前景可读） |

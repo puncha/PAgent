@@ -20,6 +20,7 @@ import { openTaskDialog } from './task-dialog.js';
 import { openArchiveDialog } from './archive-dialog.js';
 import { openLabelDialog } from './label-dialog.js';
 import {
+  contrastInk,
   NEUTRAL_LABEL_COLOR,
   recolorLabelInfo,
   removeLabelFromList,
@@ -98,17 +99,6 @@ function savePrefs() {
   } catch {
     /* ignore */
   }
-}
-
-function contrastInk(hex) {
-  const match = /^#([0-9a-f]{6})$/i.exec(hex || '');
-  if (!match) return '#1d1712';
-  const value = parseInt(match[1], 16);
-  const r = (value >> 16) & 255;
-  const g = (value >> 8) & 255;
-  const b = value & 255;
-  const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-  return luminance > 0.58 ? '#1d1712' : '#fffaf2';
 }
 
 // ---------------------------------------------------------------------------

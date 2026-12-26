@@ -15,10 +15,20 @@
     <link rel="icon" type="image/png" sizes="16x16" href="/icons/favicon-16x16.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png" />
     <link rel="manifest" href="/site.webmanifest" />
+    <style>
+      .boot-hint {
+        color: #57493c;
+      }
+      @media (prefers-color-scheme: dark) {
+        .boot-hint {
+          color: #cfbfa8;
+        }
+      }
+    </style>
   </head>
   <body>
     <div id="app">
-      <p style="margin: 48px auto; max-width: 420px; font-family: system-ui, sans-serif; text-align: center; color: #57493c">
+      <p class="boot-hint" style="margin: 48px auto; max-width: 420px; font-family: system-ui, sans-serif; text-align: center">
         正在翻开日程本…
       </p>
     </div>

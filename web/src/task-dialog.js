@@ -1,7 +1,7 @@
 // Task create / edit modal. Handles its own API calls and reports results
 // through callbacks; the board stays responsible for refreshing its state.
 import { api } from './api.js';
-import { normalizeLabelToken } from './labels.js';
+import { contrastInk, NEUTRAL_LABEL_COLOR, normalizeLabelToken } from './labels.js';
 import { renderMarkdown } from './markdown.js';
 import { toast } from './toast.js';
 
@@ -283,7 +283,7 @@ export function openTaskDialog(options) {
     chipsBox.replaceChildren(
       ...names.map((name) => {
         const active = activeLabels.includes(name);
-        const color = localLabels.get(name) || 'var(--rule-strong)';
+        const color = localLabels.get(name) || NEUTRAL_LABEL_COLOR;
         return h(
           'button',
           {
@@ -291,7 +291,7 @@ export function openTaskDialog(options) {
             class: `chip${active ? ' active' : ''}`,
             'aria-pressed': String(active),
             dataset: { label: name },
-            style: { '--chip-color': color },
+            style: { '--chip-color': color, '--chip-ink': contrastInk(color) },
             title: active ? `移除标签 #${name}` : `添加标签 #${name}`,
           },
           h('i', { class: 'chip-dot', 'aria-hidden': 'true' }),

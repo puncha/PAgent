@@ -64,7 +64,7 @@
 6. **错误分类稳定**：`ErrorKind`（`not_found` / `validation` / `conflict` / `other`）到退出码（2 / 3 / 4 / 1）和 HTTP 状态码（404 / 400 / 409 / 500）的映射是契约；HTTP 的解析失败、方法不允许与请求体超限另以统一 JSON 错误体返回 400 / 405 / 413，改之前先核对 README。
 7. **ID 与状态规则**：任务 ID 为 ULID；ID 前缀至少 4 位、不区分大小写、不唯一时报 `conflict` 并带 `candidates`；过期未完成任务自动 rollover（rollover 不更新 `updated_at`）；恢复归档任务时重新追加并再次 rollover。
 8. **容错**：不合法任务文件只隔离并报告，不影响其他任务；重复 ID 按路径字典序取最小者，且 `done`/`done_at` 规范化写回只作用于正本，非正本副本绝不改写；`*-conflict*` 文件作为同步冲突副本跳过；外部修改先按 mtime + size 快路径判断、再用哈希确认，并有 60 秒全量哈希对账；`tasks_dir` 禁止以 `.` 开头的路径段（扫描器会跳过点开头路径）。
-9. **前端约束**：保持 Vite + 原生 ES modules，不引入 UI 框架；备注 Markdown 渲染必须经过 DOMPurify 消毒；前端只通过 `web/src/api.js` 调用 HTTP API，直接改状态前先走乐观更新 + 失败回滚的既有模式。
+9. **前端约束**：保持 Vite + 原生 ES modules，不引入 UI 框架；备注 Markdown 渲染必须经过 DOMPurify 消毒；前端只通过 `web/src/api.js` 调用 HTTP API，直接改状态前先走乐观更新 + 失败回滚的既有模式；主题相关颜色（背景、文字、警示底色、描边等）统一用 `style.css` 的 CSS 变量并在 `:root` 与 `@media (prefers-color-scheme: dark)` 中同时提供明暗值，组件内不要写死；标签 chip 前景文字色统一用 `web/src/labels.js::contrastInk` 按标签底色计算，选中态明暗主题都要保持可读；加载占位页（`web/index.html`）的文字颜色也需随 `prefers-color-scheme` 切换。
 10. **依赖**：新增依赖前先确认确有必要；Rust 依赖统一声明在根 `Cargo.toml` 的 `[workspace.dependencies]`，crate 内用 `workspace = true` 引用。应用图标以 `resources/app-icon.png` 为母版，由 `scripts/generate_icons.py`（仅生成资源时使用 Python 3 + Pillow，运行时无依赖）生成 `resources/pagent.ico`、`resources/pagent.icns` 与 `web/public` 下的 PNG / ICO 和 `site.webmanifest`；Windows 可执行文件图标由 `crates/cli/build.rs` 在构建时嵌入 `resources/pagent.ico`。改母版或脚本后重新生成并构建前端，产物随源码提交。
 11. **安全与非目标**：见 `README.md`「安全与非目标」，不得擅自实现其中列出的非目标功能；Web 服务默认只监听 `127.0.0.1`，不要默认放开认证或对外监听。
 12. **通知反馈规范（Web toast）**：
@@ -124,7 +124,7 @@ npm --prefix web test
 | `crates/core/tests/store.rs` | 用临时目录作 vault 的 `VaultStore` 集成测试：增删改查、校验错误、rollover、排序与重编号、ID 前缀解析与歧义、重复 ID、非法文件与冲突副本、外部修改与 `done_at` 规范化、`check` 阈值与 `stale`、标签增删改合并、列表筛选与看板查询、恢复归档、回收站列表 / 恢复（冲突、归档保持、position、过期 rollover）/ 清空、reindex、备注往返与 CRLF |
 | `crates/server/tests/api.rs` | 用 `tower::ServiceExt::oneshot` 测各端点（含 400 / 404 / 409）、排序 / 移动 / 归档、回收站列表 / 恢复 / 冲突 / 清空、标签、check 与静态资源（含 favicon / 图标 / `site.webmanifest`）、文件监听同步外部修改 |
 | `crates/cli/tests/cli.rs` | 用 `assert_cmd` 的端到端测试：`vault init`、任务命令的 `--json` 输出结构与退出码、`rm --json` 与 `trash purge` 必须带 `--yes`、回收站命令、标签命令、`check` / `reindex` / 人类可读输出、CLI rollover、`update --check`/更新清单与校验失败路径（本地 mock HTTP）、TLS 使用系统证书库（本地 mock HTTPS + `SSL_CERT_FILE`）、`serve --json` 与旧顶层命令被拒绝 |
-| `web/test/*.test.js` | vitest 覆盖 `dates.js`（日号、ISO 周、格式化）、`dnd.js`（拖拽规划与乐观移动）、`markdown.js`（渲染与消毒）、`labels.test.js`（标签校验与 core 规则一致、标签排序与乐观改名/改色/删除变换）、`label-dialog.test.js`（标签管理弹窗新建、重命名合并确认、改色、两步删除、失败回滚与错误提示）、`archive-dialog.test.js`（归档 / 回收站页签、回收站筛选、恢复冲突、无效条目、两步清空确认）、`card.test.js`（卡片双轨色条、优先级与标签渲染）、`prefs.test.js`（偏好解析容错与 `inboxCollapsed` 序列化）、`inbox-pane.test.js`（Inbox 折叠 class 与无障碍标签同步） |
+| `web/test/*.test.js` | vitest 覆盖 `dates.js`（日号、ISO 周、格式化）、`dnd.js`（拖拽规划与乐观移动）、`markdown.js`（渲染与消毒）、`labels.test.js`（标签校验与 core 规则一致、`contrastInk` chip 前景色、标签排序与乐观改名/改色/删除变换）、`label-dialog.test.js`（标签管理弹窗新建、重命名合并确认、改色、两步删除、失败回滚与错误提示）、`archive-dialog.test.js`（归档 / 回收站页签、回收站筛选、恢复冲突、无效条目、两步清空确认）、`card.test.js`（卡片双轨色条、优先级与标签渲染）、`prefs.test.js`（偏好解析容错与 `inboxCollapsed` 序列化）、`inbox-pane.test.js`（Inbox 折叠 class 与无障碍标签同步）、`task-dialog.test.js`（任务弹窗标签 chip 同时设置 `--chip-color` / `--chip-ink`，选中态前景可读） |
 
 ## 七、发布
 

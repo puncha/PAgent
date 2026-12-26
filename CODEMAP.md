@@ -57,6 +57,8 @@ web/          Vite + 原生 JavaScript（ES modules），无框架
 .github/
   workflows/  ci.yml（main push / pull request 的 Rust 与 Web CI，使用 Node.js 26）、release.yml（使用 Node.js 26；版本 tag 触发的双平台构建、生成 SHA256SUMS.txt 与 latest.json 并发布 GitHub Release）
 scripts/      release.ps1 / release.sh（本地构建与打包，不直接发布 Release）、generate_icons.py（从 resources/app-icon.png 生成可执行文件图标与 web/public 下的 Web 图标 / manifest，需要 Python 3 + Pillow）
+docs/
+  screenshots/  README「界面预览」使用的带批注界面截图：board.png、task-dialog.png、archive-dialog.png、trash-dialog.png、labels-dialog.png、dark-mode.png（README 通过 main 分支 raw 地址引用，保证单独下载的 README 也能显示）
 ```
 
 ## crates/core（pagent-core）

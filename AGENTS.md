@@ -50,6 +50,7 @@
 - 前端：`web/`，Vite + 原生 JavaScript（ES modules），无框架；构建产物 `web/dist` 由 `crates/server` 通过 rust-embed 嵌入二进制。
 - 数据：Obsidian vault 里的 Markdown 任务文件是唯一事实来源；SQLite（`index.db`）只是可删除重建的本机索引缓存。
 - 用户视角的完整说明（功能、CLI、API、格式）见 `README.md`；源码导航见 `CODEMAP.md`。
+- `README.md`「界面预览」的带批注截图位于 `docs/screenshots/`，以 `main` 分支 raw 地址引用，保证发布包里只有 `README.md` 时也能显示；改动 Web 界面或交互后应同步更新这些截图。
 
 ## 三、硬性约束与不变量
 
@@ -107,7 +108,7 @@ npm --prefix web test
 
 - [ ] 实现符合第三部分的硬性约束；新增行为有对应测试（core 单元 / store 集成 / server / cli / web 按层放置，见下）。
 - [ ] `cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace` 通过。
-- [ ] 改动了前端：`npm --prefix web test` 通过，并重新执行 `npm --prefix web run build`。
+- [ ] 改动了前端：`npm --prefix web test` 通过，并重新执行 `npm --prefix web run build`；若界面或交互有变化，同步更新 `docs/screenshots/` 下的带批注截图。
 - [ ] 改了图标母版或 `scripts/generate_icons.py`：重新运行 `python scripts/generate_icons.py`，重新构建前端并确认 `web/dist` 包含 `favicon.ico`、`site.webmanifest` 与 `icons/`，以及 `resources/pagent.ico` / `resources/pagent.icns` 已更新。
 - [ ] 改了 frontmatter 解析 / 渲染：通过 Markdown 往返保真、未知键与注释保留相关测试。
 - [ ] 改了 HTTP API：同步 `crates/server/tests/api.rs`、`web/src/api.js` 和 `README.md`「HTTP API」。

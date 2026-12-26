@@ -6,6 +6,32 @@
 - **vault 是唯一事实来源**：`--vault <PATH>` 指向 Obsidian vault 根目录，任务文件写入其下的 `Tasks/` 子目录。SQLite 只是本机索引缓存，可随时删除重建；程序只写任务文件（含 vault 内带 `id` 的任务 Markdown，用于同步 `done_at` 与过期 rollover）和 `.pagent/` 目录，不动普通笔记。
 - **确定性**：任务读写与 Web 服务不依赖外部服务、账号或网络；只有显式运行 `pagent update` 时才会访问网络检查并下载更新。
 
+## 界面预览
+
+以下截图来自实际运行的 Web 界面，并用序号批注标出了主要功能；演示任务仅作示意。界面跟随系统明暗模式自动切换。（图片源文件位于仓库的 `docs/screenshots/`，这里使用 `main` 分支的原始地址，保证单独下载的 `README.md` 也能显示。）
+
+### 周计划看板
+
+![PAgent 周计划看板：便签黄 Inbox、ISO 周行网格与带功能批注的界面导览](https://raw.githubusercontent.com/puncha/PAgent/main/docs/screenshots/board.png)
+
+### 任务编辑弹窗
+
+![PAgent 任务编辑弹窗：全部字段、标签芯片与 Markdown 备注预览](https://raw.githubusercontent.com/puncha/PAgent/main/docs/screenshots/task-dialog.png)
+
+### 归档与回收站
+
+![PAgent 归档弹窗：按标题与备注搜索、恢复与删除归档任务](https://raw.githubusercontent.com/puncha/PAgent/main/docs/screenshots/archive-dialog.png)
+
+![PAgent 回收站页签：本地筛选、恢复与两步确认清空回收站](https://raw.githubusercontent.com/puncha/PAgent/main/docs/screenshots/trash-dialog.png)
+
+### 标签管理
+
+![PAgent 标签管理弹窗：颜色、引用任务数、行内重命名合并与两步确认删除](https://raw.githubusercontent.com/puncha/PAgent/main/docs/screenshots/labels-dialog.png)
+
+### 深色模式
+
+![PAgent 深色模式：暖棕黑底与陶土红强调色](https://raw.githubusercontent.com/puncha/PAgent/main/docs/screenshots/dark-mode.png)
+
 ## 功能一览
 
 **看板（Web）**
